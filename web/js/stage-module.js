@@ -10,6 +10,7 @@
 
 import { midiToNoteName } from "./audio-engine.js";
 import { renderStaffSvg } from "./staff-svg.js";
+import { exportMidiFile, exportScorePdfFile } from "./export-utils.js";
 
 const BASE_PATH = window.location.pathname.startsWith("/piano") ? "/piano" : "";
 const withBase = (p) => `${BASE_PATH}${p.startsWith("/") ? p : "/" + p}`;
@@ -172,14 +173,21 @@ export class StageModule {
     this.scoreSpread = 2; // 2 = 双页并排，1 = 单页放大
     this.pureFullscreen = false;
 
-    // 迷你谱架 PDF.js 状态
+    // 迷你谱架 PDF.js 状态（严格原比例，自由缩放 + 滚动）
     this.pdfDoc = null;
     this.pdfPage = 1;
     this.pdfTotal = 0;
     this.pdfTitle = "";
+    this.pdfZoom = 1.0; // 1.0 = 精准原比例适配当前视口，支持 0.6..2.8 自由缩放
     this._pdfRendering = false;
     this._localObjectUrl = null;
     this._lastPedalTapAt = 0;
+
+    // 实时演奏记录流（支持大谱表滚动显示 + 施坦威原样回放 + MIDI / PDF 导出）
+    this.rawMidiLog = [];      // { t, type, midi?, velocity?, down? }
+    this.phraseHistory = [];   // { t, notes: [...] }
+    this._isReplaying = false;
+    this._replayTimers = [];
 
     this._pulseTimer = null;
     this._clearStaffTimer = null;
@@ -291,17 +299,26 @@ export class StageModule {
           </div>
         </div>
 
-        <!-- 中央主区 A：一笔画水母 + 实时发光大谱表 -->
+        <!-- 中央主区 A：一笔画水母 + 实时滚动大谱表（含回放 / MIDI / PDF 导出） -->
         <div class="stage-center" id="stage-art-center">
           <div class="stage-jellyfish-wrap" id="stage-jellyfish-wrap">
             ${buildOneLineJellyfishSvg("stage-jf")}
           </div>
           <div class="stage-staff-glass" id="stage-staff-glass">
             <div class="stage-staff-mount" id="stage-staff-mount"></div>
+            <div class="staff-capture-bar">
+              <span class="capture-count tabular" id="stage-capture-count">0 notes</span>
+              <div class="capture-actions">
+                <button type="button" class="jf-mini-btn" id="stage-replay-btn" title="Replay / 回放刚才的演奏" disabled>▶</button>
+                <button type="button" class="jf-mini-btn tabular" id="stage-export-midi" title="Export Standard MIDI (.mid)" disabled>MID</button>
+                <button type="button" class="jf-mini-btn tabular" id="stage-export-pdf" title="Export Score PDF (.pdf)" disabled>PDF</button>
+                <button type="button" class="jf-mini-btn" id="stage-clear-history" title="Clear / 清空记录" disabled>✕</button>
+              </div>
+            </div>
           </div>
         </div>
 
-        <!-- 中央主区 B：双页迷你乐谱架（Score Stand，点击 Score 图标即刻切换） -->
+        <!-- 中央主区 B：自由缩放双页迷你乐谱架（Score Stand，绝不拉伸变形） -->
         <div class="stage-score-stand" id="stage-score-stand" hidden>
           <div class="score-stand-bar">
             <div class="score-stand-left">
@@ -314,6 +331,12 @@ export class StageModule {
               <button type="button" class="jf-chip" id="stage-pdf-prev" aria-label="Previous page">‹</button>
               <span class="score-page-readout tabular" id="stage-pdf-page-readout">—</span>
               <button type="button" class="jf-chip" id="stage-pdf-next" aria-label="Next page">›</button>
+
+              <div class="score-zoom-cluster" title="PDF Zoom / 自由缩放乐谱（不拉伸）">
+                <button type="button" class="jf-chip" id="stage-pdf-zoom-out" aria-label="Zoom out">−</button>
+                <button type="button" class="jf-chip tabular" id="stage-pdf-zoom-reset" title="Reset Fit">100%</button>
+                <button type="button" class="jf-chip" id="stage-pdf-zoom-in" aria-label="Zoom in">+</button>
+              </div>
             </div>
 
             <div class="score-stand-right">
@@ -328,7 +351,7 @@ export class StageModule {
           <div class="score-stand-pages" id="stage-score-pages">
             <div class="score-empty-hint" id="stage-score-empty">
               <p>选择上方谱库曲目，或点 <strong>+ PDF</strong> 现场载入本地/IMSLP 乐谱</p>
-              <p class="muted-note">横屏默认双页并排 · 轻点左/右谱面或按 FP-30X 最低音 A0 即可翻页</p>
+              <p class="muted-note">严格保持原比例绝不拉伸 · 支持上方 −/+ 自由缩放、滑动浏览与 FP-30X 免抬手翻页</p>
             </div>
             <div class="score-canvas-pair" id="stage-score-canvas-pair" hidden>
               <div class="score-page-slot" id="stage-page-slot-1">
@@ -440,16 +463,91 @@ export class StageModule {
 
     this.root.querySelector("#stage-pdf-prev").addEventListener("click", () => this._turnPage(-1));
     this.root.querySelector("#stage-pdf-next").addEventListener("click", () => this._turnPage(1));
-    // 点击左侧谱面翻上一页，点击右侧谱面翻下一页（单页时点左 35% 翻上页、右 65% 翻下页）
-    this.root.querySelector("#stage-page-slot-1").addEventListener("click", (e) => {
-      if (this.scoreSpread === 2) {
-        this._turnPage(-1);
-      } else {
-        const rect = e.currentTarget.getBoundingClientRect();
-        this._turnPage(e.clientX - rect.left < rect.width * 0.35 ? -1 : 1);
+
+    // PDF 自由缩放控制（− / 100% 重置 / + + 滚轮缩放 + iPad 双指捏合缩放）
+    const applyPdfZoom = (nextZoom) => {
+      this.pdfZoom = Math.max(0.6, Math.min(2.8, Math.round(nextZoom * 20) / 20));
+      const resetBtn = this.root.querySelector("#stage-pdf-zoom-reset");
+      if (resetBtn) resetBtn.textContent = `${Math.round(this.pdfZoom * 100)}%`;
+      this._renderPdfPages();
+    };
+    this.root.querySelector("#stage-pdf-zoom-out").addEventListener("click", () => applyPdfZoom(this.pdfZoom - 0.2));
+    this.root.querySelector("#stage-pdf-zoom-in").addEventListener("click", () => applyPdfZoom(this.pdfZoom + 0.2));
+    this.root.querySelector("#stage-pdf-zoom-reset").addEventListener("click", () => applyPdfZoom(1.0));
+
+    const pagesViewport = this.root.querySelector("#stage-score-pages");
+    pagesViewport.addEventListener(
+      "wheel",
+      (e) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        applyPdfZoom(this.pdfZoom + (e.deltaY < 0 ? 0.15 : -0.15));
+      },
+      { passive: false }
+    );
+
+    let pinchStartDist = 0;
+    let pinchStartZoom = 1.0;
+    pagesViewport.addEventListener(
+      "touchstart",
+      (e) => {
+        if (e.touches.length === 2) {
+          pinchStartDist = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY
+          );
+          pinchStartZoom = this.pdfZoom;
+        }
+      },
+      { passive: true }
+    );
+    pagesViewport.addEventListener(
+      "touchmove",
+      (e) => {
+        if (e.touches.length === 2 && pinchStartDist > 10) {
+          e.preventDefault();
+          const dist = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY
+          );
+          const ratio = dist / pinchStartDist;
+          this.pdfZoom = Math.max(0.6, Math.min(2.8, pinchStartZoom * ratio));
+          const resetBtn = this.root.querySelector("#stage-pdf-zoom-reset");
+          if (resetBtn) resetBtn.textContent = `${Math.round(this.pdfZoom * 100)}%`;
+        }
+      },
+      { passive: false }
+    );
+    pagesViewport.addEventListener("touchend", () => {
+      if (pinchStartDist > 0) {
+        pinchStartDist = 0;
+        this._renderPdfPages();
       }
     });
-    this.root.querySelector("#stage-page-slot-2").addEventListener("click", () => this._turnPage(1));
+
+    // 实时五线谱演奏流：回放 / 导出 MIDI / 导出 PDF / 清空
+    this.root.querySelector("#stage-replay-btn").addEventListener("click", () => this._toggleReplay());
+    this.root.querySelector("#stage-export-midi").addEventListener("click", () => {
+      try {
+        const fn = exportMidiFile(this.rawMidiLog, "Jellyfish Studio Live");
+        this.notify?.(`已导出 MIDI：${fn}`);
+      } catch (err) {
+        this.notify?.(err.message, "error");
+      }
+    });
+    this.root.querySelector("#stage-export-pdf").addEventListener("click", async () => {
+      const btn = this.root.querySelector("#stage-export-pdf");
+      btn.disabled = true;
+      try {
+        const fn = await exportScorePdfFile(this.phraseHistory, { tuningA4: this.audio.tuningA4 });
+        this.notify?.(`已导出高清乐谱 PDF：${fn}`);
+      } catch (err) {
+        this.notify?.(`PDF 导出失败：${err.message}`, "error");
+      } finally {
+        btn.disabled = this.phraseHistory.length === 0;
+      }
+    });
+    this.root.querySelector("#stage-clear-history").addEventListener("click", () => this._clearCapture());
 
     // 440 / 442 Hz
     const tuningBtn = this.root.querySelector("#stage-tuning-btn");
@@ -623,18 +721,22 @@ export class StageModule {
     }
   }
 
-  async _renderSingleCanvas(pageNum, canvas, availW, availH) {
+  async _renderSingleCanvas(pageNum, canvas, baseFitW, baseFitH) {
     const page = await this.pdfDoc.getPage(pageNum);
     const baseVp = page.getViewport({ scale: 1 });
-    const fitScale = Math.min(availW / baseVp.width, availH / baseVp.height);
-    const cssScale = Math.max(0.25, Math.min(2.6, fitScale));
+    // 100% 基准为原比例完整适配视口，再乘以用户自由缩放倍数 pdfZoom，严格锁定长宽比绝不拉伸
+    const fitScale = Math.min(baseFitW / baseVp.width, baseFitH / baseVp.height);
+    const cssScale = Math.max(0.25, Math.min(4.5, fitScale * this.pdfZoom));
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const renderVp = page.getViewport({ scale: cssScale * dpr });
 
-    canvas.width = Math.floor(renderVp.width);
-    canvas.height = Math.floor(renderVp.height);
-    canvas.style.width = `${Math.floor(baseVp.width * cssScale)}px`;
-    canvas.style.height = `${Math.floor(baseVp.height * cssScale)}px`;
+    const cssW = Math.round(baseVp.width * cssScale);
+    const cssH = Math.round(baseVp.height * cssScale);
+
+    canvas.width = Math.max(1, Math.floor(renderVp.width));
+    canvas.height = Math.max(1, Math.floor(renderVp.height));
+    canvas.style.width = `${cssW}px`;
+    canvas.style.height = `${cssH}px`;
 
     const ctx = canvas.getContext("2d", { alpha: false });
     await page.render({ canvasContext: ctx, viewport: renderVp }).promise;
@@ -649,22 +751,24 @@ export class StageModule {
 
     this._pdfRendering = true;
     try {
-      const slot1 = this.root.querySelector("#stage-page-slot-1");
       const slot2 = this.root.querySelector("#stage-page-slot-2");
       const c1 = this.root.querySelector("#stage-pdf-canvas-1");
       const c2 = this.root.querySelector("#stage-pdf-canvas-2");
       const readout = this.root.querySelector("#stage-pdf-page-readout");
+      const pair = this.root.querySelector("#stage-score-canvas-pair");
 
       const showSecond = this.scoreSpread === 2 && this.pdfPage + 1 <= this.pdfTotal;
       slot2.hidden = !showSecond;
 
-      const availH = Math.max(80, rect.height - 8);
-      const availW = showSecond ? Math.max(120, (rect.width - 18) / 2) : Math.max(160, rect.width - 12);
+      const availH = Math.max(80, rect.height - 16);
+      const availW = showSecond ? Math.max(120, (rect.width - 28) / 2) : Math.max(160, rect.width - 20);
 
       await this._renderSingleCanvas(this.pdfPage, c1, availW, availH);
       if (showSecond) {
         await this._renderSingleCanvas(this.pdfPage + 1, c2, availW, availH);
       }
+
+      pair.classList.toggle("is-zoomed", this.pdfZoom > 1.02);
 
       if (readout) {
         readout.textContent = showSecond
@@ -676,17 +780,131 @@ export class StageModule {
     }
   }
 
+  _midiToStaffNote(midi) {
+    const spec = PC_STAFF_SPEC[midi % 12];
+    const octave = Math.floor(midi / 12) - 1;
+    const clef = midi < 60 ? "bass" : "treble";
+    return { letter: spec.letter, octave, accidental: spec.acc, clef, midi };
+  }
+
+  _recordPlayedNoteOn(midi, velocity) {
+    if (this._isReplaying) return;
+    const now = performance.now();
+    this.rawMidiLog.push({ t: now, type: "noteon", midi, velocity });
+    if (this.rawMidiLog.length > 4000) this.rawMidiLog.shift();
+
+    // 80ms 内同时按下的多个音自动归并到同一和弦拍，构成清晰的连续乐谱流
+    const noteObj = this._midiToStaffNote(midi);
+    const last = this.phraseHistory[this.phraseHistory.length - 1];
+    if (last && now - last.t <= 80 && !last.notes.some((n) => n.midi === midi)) {
+      last.notes.push(noteObj);
+      last.notes.sort((a, b) => a.midi - b.midi);
+    } else {
+      this.phraseHistory.push({ t: now, notes: [noteObj] });
+      if (this.phraseHistory.length > 400) this.phraseHistory.shift();
+    }
+    this._syncCaptureBar();
+  }
+
+  _recordPlayedNoteOff(midi) {
+    if (this._isReplaying || this.rawMidiLog.length === 0) return;
+    this.rawMidiLog.push({ t: performance.now(), type: "noteoff", midi });
+  }
+
+  _recordPedal(down) {
+    if (this._isReplaying || this.rawMidiLog.length === 0) return;
+    this.rawMidiLog.push({ t: performance.now(), type: "pedal", down: Boolean(down) });
+  }
+
+  _syncCaptureBar() {
+    const cntEl = this.root.querySelector("#stage-capture-count");
+    const has = this.phraseHistory.length > 0;
+    if (cntEl) {
+      const noteSum = this.phraseHistory.reduce((acc, ev) => acc + ev.notes.length, 0);
+      cntEl.textContent = has ? `${this.phraseHistory.length} beats · ${noteSum} notes` : "0 notes";
+    }
+    const replayBtn = this.root.querySelector("#stage-replay-btn");
+    const midBtn = this.root.querySelector("#stage-export-midi");
+    const pdfBtn = this.root.querySelector("#stage-export-pdf");
+    const clrBtn = this.root.querySelector("#stage-clear-history");
+    if (replayBtn) replayBtn.disabled = !has && !this._isReplaying;
+    if (midBtn) midBtn.disabled = this.rawMidiLog.length === 0;
+    if (pdfBtn) pdfBtn.disabled = !has;
+    if (clrBtn) clrBtn.disabled = !has;
+  }
+
+  _clearCapture() {
+    this._stopReplay();
+    this.rawMidiLog = [];
+    this.phraseHistory = [];
+    this._syncCaptureBar();
+    this._renderHistoryStaff();
+  }
+
+  _stopReplay() {
+    for (const id of this._replayTimers) window.clearTimeout(id);
+    this._replayTimers = [];
+    if (this._isReplaying) {
+      this._isReplaying = false;
+      this.audio.setSustain(false);
+      for (let m = 21; m <= 108; m++) {
+        if (this.heldMidis.has(m)) this.midi.triggerNoteOff(m, "replay");
+      }
+      const btn = this.root.querySelector("#stage-replay-btn");
+      if (btn) {
+        btn.textContent = "▶";
+        btn.classList.remove("is-active");
+      }
+      this._syncCaptureBar();
+    }
+  }
+
+  _toggleReplay() {
+    if (this._isReplaying) {
+      this._stopReplay();
+      return;
+    }
+    if (this.rawMidiLog.length === 0) return;
+    this._isReplaying = true;
+    const btn = this.root.querySelector("#stage-replay-btn");
+    if (btn) {
+      btn.textContent = "■";
+      btn.classList.add("is-active");
+    }
+
+    const t0 = this.rawMidiLog[0].t;
+    let maxDelay = 0;
+    for (const ev of this.rawMidiLog) {
+      const delay = Math.max(0, Math.round(ev.t - t0));
+      if (delay > maxDelay) maxDelay = delay;
+      const tid = window.setTimeout(() => {
+        if (!this._isReplaying) return;
+        if (ev.type === "noteon") {
+          this.midi.triggerNoteOn(ev.midi, ev.velocity ?? 0.72, "replay");
+        } else if (ev.type === "noteoff") {
+          this.midi.triggerNoteOff(ev.midi, "replay");
+        } else if (ev.type === "pedal") {
+          this.audio.setSustain(ev.down);
+        }
+      }, delay);
+      this._replayTimers.push(tid);
+    }
+
+    const endTid = window.setTimeout(() => this._stopReplay(), maxDelay + 700);
+    this._replayTimers.push(endTid);
+  }
+
   _bindMidi() {
     this.midi.on("noteon", ({ midi, velocity, source }) => {
       this.heldMidis.add(midi);
       if (this.sustainLocked || this.sustainMomentary || this.audio.sustainDown) {
         this.sustainedMidis.add(midi);
       }
+      this._recordPlayedNoteOn(midi, velocity);
       this._pulseJellyfish(midi, velocity);
       this._flashDynamicLayer(this.audio.lastDynamicLayer || (velocity < 0.44 ? "pp" : velocity > 0.78 ? "ff" : "mf"));
       this._refreshHarmonyDisplay();
 
-      // 演奏台看谱时支持 FP-30X 最低音 A0 免抬手翻页
       if (this.scoreMode && this.pdfDoc && source === "midi" && midi === 21) {
         this._turnPage(1);
       }
@@ -697,10 +915,12 @@ export class StageModule {
       if (!this.audio.sustainDown) {
         this.sustainedMidis.delete(midi);
       }
+      this._recordPlayedNoteOff(midi);
       this._refreshHarmonyDisplay();
     });
 
     this.midi.on("pedal", ({ down }) => {
+      this._recordPedal(down);
       const btn = this.root.querySelector("#stage-sustain-btn");
       btn?.classList.toggle("is-down", down || this.sustainLocked);
       this.keyboard.syncExternalSustain(down || this.sustainLocked, this.sustainLocked);
@@ -769,7 +989,7 @@ export class StageModule {
         .map((m) => midiToNoteName(m).replace("#", "♯").replace("b", "♭"))
         .join("  ·  ");
       if (this.showStaff && !this.scoreMode) {
-        this._renderLiveStaff(sorted);
+        this._renderHistoryStaff();
       }
     } else {
       chordEl.classList.remove("is-lit");
@@ -777,27 +997,31 @@ export class StageModule {
         if (this.heldMidis.size === 0 && this.sustainedMidis.size === 0) {
           chordEl.textContent = "Jellyfish";
           notesEl.textContent = "Steinway 88 · pp / mf / ff";
-          if (this.showStaff && !this.scoreMode) {
-            this._renderLiveStaff([]);
-          }
         }
-      }, 1400);
+      }, 1600);
     }
   }
 
-  _renderLiveStaff(sortedMidis) {
+  _renderLiveStaff() {
+    this._renderHistoryStaff();
+  }
+
+  _renderHistoryStaff() {
     const mount = this.root.querySelector("#stage-staff-mount");
     if (!mount) return;
-    const notes = sortedMidis.slice(0, 8).map((m) => {
-      const spec = PC_STAFF_SPEC[m % 12];
-      const octave = Math.floor(m / 12) - 1;
-      const clef = m < 60 ? "bass" : "treble";
-      return { letter: spec.letter, octave, accidental: spec.acc, clef, midi: m };
-    });
+    const windowSize = 10;
+    const slice = this.phraseHistory.slice(-windowSize);
+    const events = slice.map((ev, idx) => ({
+      notes: ev.notes,
+      state: idx === slice.length - 1 ? "active" : "pending",
+    }));
     renderStaffSvg(mount, {
       clef: "grand",
       keySig: "C",
-      events: notes.length > 0 ? [{ notes, state: "active" }] : [],
+      width: 780,
+      fixedSlots: windowSize,
+      barEvery: 4,
+      events,
       showGuideHints: false,
     });
   }

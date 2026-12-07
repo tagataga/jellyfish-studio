@@ -75,8 +75,10 @@ export function renderStaffSvg(container, spec) {
   const isGrand = clefMode === "grand";
   const lineGap = 15; // 两条五线谱线间距（半步 = 7.5px）
   const halfGap = lineGap / 2;
-  const width = 620;
+  const width = Number(spec.width) || 620;
   const height = isGrand ? 310 : 210;
+  const fixedSlots = Number(spec.fixedSlots) || 0;
+  const barEvery = Number(spec.barEvery) || 0;
 
   // 五线谱最底线（第一线）Y 坐标
   const trebleBottomY = isGrand ? 118 : 134;
@@ -266,15 +268,36 @@ export function renderStaffSvg(container, spec) {
     notesStartX = staffLeft + 74 + keyInfo.accidentals.length * 15 + 22;
   }
 
-  // 计算每个事件的水平位置
+  // 计算每个事件的水平位置（支持固定槽位从左到右自然落笔，满槽滚动）
   const usableW = staffRight - notesStartX - 30;
   const count = Math.max(1, events.length);
+  const slotTotal = fixedSlots > 1 ? Math.max(fixedSlots, count) : count;
 
   events.forEach((ev, idx) => {
     const cx =
-      count === 1
-        ? notesStartX + usableW * 0.44
-        : notesStartX + 34 + (usableW - 68) * (idx / (count - 1));
+      fixedSlots > 1
+        ? notesStartX + 30 + ((usableW - 44) * idx) / (slotTotal - 1)
+        : count === 1
+          ? notesStartX + usableW * 0.44
+          : notesStartX + 34 + (usableW - 68) * (idx / (count - 1));
+
+    // 可选自动小节线（例如每 4 个和弦/音符画一条极简小节竖线）
+    if (barEvery > 0 && idx > 0 && idx % barEvery === 0) {
+      const prevCx =
+        fixedSlots > 1
+          ? notesStartX + 30 + ((usableW - 44) * (idx - 1)) / (slotTotal - 1)
+          : notesStartX + 34 + (usableW - 68) * ((idx - 1) / (count - 1));
+      const barX = (prevCx + cx) / 2;
+      svg.appendChild(
+        svgEl("line", {
+          x1: barX,
+          y1: topLineY,
+          x2: barX,
+          y2: botLineY,
+          class: "staff-barline staff-barline--measure",
+        })
+      );
+    }
 
     const state = ev.state || "active";
     const group = svgEl("g", { class: `staff-event staff-event--${state}` });

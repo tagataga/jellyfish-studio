@@ -411,17 +411,19 @@ body.view-is-stage.is-pure-stage .workspace-main {
 }
 
 .stage-staff-glass {
-  width: min(460px, 48vw);
+  width: min(640px, 60vw);
   max-height: 100%;
-  background: rgba(13, 19, 30, 0.52);
-  border: 1px solid rgba(190, 218, 255, 0.11);
+  background: rgba(13, 19, 30, 0.56);
+  border: 1px solid rgba(190, 218, 255, 0.12);
   border-radius: 16px;
-  padding: 6px 12px;
+  padding: 6px 12px 8px;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: center;
+  gap: 4px;
   transition: opacity 220ms var(--ease), transform 220ms var(--ease);
 }
 
@@ -431,7 +433,8 @@ body.view-is-stage.is-pure-stage .workspace-main {
 
 .stage-staff-mount {
   width: 100%;
-  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: 220px;
   display: flex;
   align-items: center;
@@ -441,7 +444,62 @@ body.view-is-stage.is-pure-stage .workspace-main {
 .stage-staff-mount .staff-svg {
   width: 100%;
   height: 100%;
-  max-height: 210px;
+  max-height: 205px;
+}
+
+.staff-barline--measure {
+  stroke: rgba(210, 228, 255, 0.22);
+  stroke-width: 1.1;
+}
+
+.staff-capture-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(190, 218, 255, 0.08);
+}
+
+.capture-count {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  letter-spacing: 0.03em;
+}
+
+.capture-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.jf-mini-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(190, 218, 255, 0.16);
+  background: rgba(17, 24, 38, 0.75);
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), opacity 140ms var(--ease);
+}
+
+.jf-mini-btn:hover:not(:disabled) {
+  border-color: var(--jf-cyan);
+  background: rgba(123, 207, 255, 0.16);
+}
+
+.jf-mini-btn.is-active {
+  border-color: var(--accent);
+  color: var(--accent-hover);
+  background: rgba(217, 174, 102, 0.2);
+}
+
+.jf-mini-btn:disabled {
+  opacity: 0.34;
+  cursor: default;
 }
 
 @media (max-height: 760px) {
@@ -679,20 +737,31 @@ body.view-is-stage.is-pure-stage .workspace-main {
   text-align: center;
 }
 
+.score-zoom-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid rgba(190, 218, 255, 0.14);
+}
+
 .score-stand-pages {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  overflow: hidden;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
   border-radius: 12px;
   background: rgba(9, 13, 20, 0.68);
   border: 1px solid rgba(190, 218, 255, 0.1);
-  padding: 4px;
+  padding: 6px;
 }
 
 .score-empty-hint {
+  margin: auto;
   text-align: center;
   color: var(--text-muted);
   font-size: var(--text-sm);
@@ -704,12 +773,16 @@ body.view-is-stage.is-pure-stage .workspace-main {
 }
 
 .score-canvas-pair {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
+  margin: auto;
+  display: inline-flex;
+  align-items: flex-start;
   justify-content: center;
   gap: 10px;
+  flex-shrink: 0;
+}
+
+.score-canvas-pair.is-zoomed {
+  margin: 0 auto;
 }
 
 .score-canvas-pair[hidden] {
@@ -717,24 +790,22 @@ body.view-is-stage.is-pure-stage .workspace-main {
 }
 
 .score-page-slot {
-  height: 100%;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
 }
 
 .score-page-slot[hidden] {
   display: none;
 }
 
+/* 严格不设 max-width/max-height 挤压，彻底杜绝 PDF 长宽比拉伸变形 */
 .score-page-slot canvas {
   display: block;
   border-radius: 5px;
   background: #ffffff;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
-  max-width: 100%;
-  max-height: 100%;
 }
 
 /* ---------------- 上下双排全 88 键布局（高音在上 / 低音在下 + 内置花体 Ped.） ---------------- */
