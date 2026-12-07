@@ -54,6 +54,7 @@ export class PianoKeyboardView {
 
     this.sustainLocked = false;
     this.sustainMomentary = false;
+    this._sustainPointerId = null;
     this._inlineSustainBtn = null;
     this._inlineSustainLock = null;
 
@@ -367,23 +368,26 @@ export class PianoKeyboardView {
       pedBtn.addEventListener("pointerdown", (e) => {
         e.preventDefault();
         e.stopPropagation();
+        this._sustainPointerId = e.pointerId;
         this.sustainMomentary = true;
         emitSustain();
       });
-      const stopPed = (e) => {
-        e.stopPropagation();
+      const releaseIfSustainPointer = (e) => {
+        if (this._sustainPointerId === null || e.pointerId !== this._sustainPointerId) return;
+        this._sustainPointerId = null;
         if (!this.sustainMomentary) return;
         this.sustainMomentary = false;
         emitSustain();
       };
-      pedBtn.addEventListener("pointerup", stopPed);
-      pedBtn.addEventListener("pointercancel", stopPed);
-      window.addEventListener("pointerup", () => {
-        if (this.sustainMomentary) {
-          this.sustainMomentary = false;
-          emitSustain();
-        }
+      pedBtn.addEventListener("pointerup", (e) => {
+        e.stopPropagation();
+        releaseIfSustainPointer(e);
       });
+      pedBtn.addEventListener("pointercancel", (e) => {
+        e.stopPropagation();
+        releaseIfSustainPointer(e);
+      });
+      this._releaseInlineSustainIfMatch = releaseIfSustainPointer;
       pedLock.addEventListener("pointerdown", (e) => e.stopPropagation());
       pedLock.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -570,12 +574,19 @@ export class PianoKeyboardView {
 
   _bindGlobalPointerLifecycle() {
     window.addEventListener("pointermove", (e) => this._handlePointerMove(e), { passive: false });
-    const end = (e) => this._handlePointerEnd(e.pointerId);
+    const end = (e) => {
+      this._handlePointerEnd(e.pointerId);
+      this._releaseInlineSustainIfMatch?.(e);
+    };
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
     window.addEventListener("blur", () => {
       for (const pid of Array.from(this.activePointers.keys())) {
         this._handlePointerEnd(pid);
+      }
+      if (this._sustainPointerId !== null) {
+        const prevId = this._sustainPointerId;
+        this._releaseInlineSustainIfMatch?.({ pointerId: prevId });
       }
     });
   }

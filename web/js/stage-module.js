@@ -168,6 +168,7 @@ export class StageModule {
     this.sustainedMidis = new Set();
     this.sustainLocked = false;
     this.sustainMomentary = false;
+    this._sustainPointerId = null;
     this.showStaff = true;
     this.scoreMode = false;
     this.scoreSpread = 2; // 2 = 双页并排，1 = 单页放大
@@ -355,9 +356,9 @@ export class StageModule {
             </div>
 
             <div class="score-stand-mid">
-              <button type="button" class="jf-chip" id="stage-pdf-prev" aria-label="Previous page">‹</button>
+              <button type="button" class="jf-chip" id="stage-pdf-prev" title="上一页（翻 1 页）" aria-label="Previous 1 page">‹</button>
               <span class="score-page-readout tabular" id="stage-pdf-page-readout">—</span>
-              <button type="button" class="jf-chip" id="stage-pdf-next" aria-label="Next page">›</button>
+              <button type="button" class="jf-chip" id="stage-pdf-next" title="下一页（翻 1 页）" aria-label="Next 1 page">›</button>
 
               <div class="score-zoom-cluster" title="PDF Zoom / 自由缩放乐谱（不拉伸）">
                 <button type="button" class="jf-chip" id="stage-pdf-zoom-out" aria-label="Zoom out">−</button>
@@ -493,10 +494,11 @@ export class StageModule {
       });
     });
 
-    this.root.querySelector("#stage-pdf-prev").addEventListener("click", () => this._turnPage(-1));
-    this.root.querySelector("#stage-pdf-next").addEventListener("click", () => this._turnPage(1));
+    // 顶栏 ‹ › 按键精准翻 1 页（方便对齐封面页或单页微调）；PDF 谱面左右滑动翻 2 页
+    this.root.querySelector("#stage-pdf-prev").addEventListener("click", () => this._turnPageBy(-1));
+    this.root.querySelector("#stage-pdf-next").addEventListener("click", () => this._turnPageBy(1));
 
-    // PDF 自由缩放控制（− / 100% 重置 / + + 滚轮缩放 + iPad 双指捏合缩放）
+    // PDF 自由缩放控制（− / 100% 重置 / + + 滚轮缩放 + iPad 双指捏合缩放 + 单指左右滑翻 2 页）
     const applyPdfZoom = (nextZoom) => {
       this.pdfZoom = Math.max(0.6, Math.min(2.8, Math.round(nextZoom * 20) / 20));
       const resetBtn = this.root.querySelector("#stage-pdf-zoom-reset");
@@ -518,17 +520,32 @@ export class StageModule {
       { passive: false }
     );
 
+    // 触控手势：双指捏合自由缩放 + 单指左右滑动翻 2 页（放大滚动时仅在左右尽头边缘触发，防止误翻）
     let pinchStartDist = 0;
     let pinchStartZoom = 1.0;
+    let swipeStart = null;
+
     pagesViewport.addEventListener(
       "touchstart",
       (e) => {
         if (e.touches.length === 2) {
+          swipeStart = null;
           pinchStartDist = Math.hypot(
             e.touches[0].clientX - e.touches[1].clientX,
             e.touches[0].clientY - e.touches[1].clientY
           );
           pinchStartZoom = this.pdfZoom;
+        } else if (e.touches.length === 1 && this.pdfDoc) {
+          const t = e.touches[0];
+          const maxScrollX = Math.max(0, pagesViewport.scrollWidth - pagesViewport.clientWidth);
+          swipeStart = {
+            x: t.clientX,
+            y: t.clientY,
+            t: performance.now(),
+            atLeftEdge: pagesViewport.scrollLeft <= 4,
+            atRightEdge: maxScrollX <= 4 || pagesViewport.scrollLeft >= maxScrollX - 4,
+            wasPinch: false,
+          };
         }
       },
       { passive: true }
@@ -537,6 +554,7 @@ export class StageModule {
       "touchmove",
       (e) => {
         if (e.touches.length === 2 && pinchStartDist > 10) {
+          swipeStart = null;
           e.preventDefault();
           const dist = Math.hypot(
             e.touches[0].clientX - e.touches[1].clientX,
@@ -550,10 +568,27 @@ export class StageModule {
       },
       { passive: false }
     );
-    pagesViewport.addEventListener("touchend", () => {
+    pagesViewport.addEventListener("touchend", (e) => {
       if (pinchStartDist > 0) {
         pinchStartDist = 0;
+        swipeStart = null;
         this._renderPdfPages();
+        return;
+      }
+      if (swipeStart && e.changedTouches.length === 1 && this.pdfDoc) {
+        const t = e.changedTouches[0];
+        const dx = t.clientX - swipeStart.x;
+        const dy = t.clientY - swipeStart.y;
+        const dt = performance.now() - swipeStart.t;
+        const isHorizontal = Math.abs(dx) >= 58 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 700;
+        if (isHorizontal) {
+          if (dx < 0 && (this.pdfZoom <= 1.05 || swipeStart.atRightEdge)) {
+            this._turnPageBy(2);
+          } else if (dx > 0 && (this.pdfZoom <= 1.05 || swipeStart.atLeftEdge)) {
+            this._turnPageBy(-2);
+          }
+        }
+        swipeStart = null;
       }
     });
 
@@ -713,21 +748,19 @@ export class StageModule {
     };
     sustainBtn.addEventListener("pointerdown", (e) => {
       e.preventDefault();
-      try {
-        sustainBtn.setPointerCapture(e.pointerId);
-      } catch {
-        // ignore
-      }
+      this._sustainPointerId = e.pointerId;
       this.sustainMomentary = true;
       syncSustain();
     });
-    const endMomentary = () => {
+    const endMomentaryIfMatch = (e) => {
+      if (this._sustainPointerId === null || e.pointerId !== this._sustainPointerId) return;
+      this._sustainPointerId = null;
       if (!this.sustainMomentary) return;
       this.sustainMomentary = false;
       syncSustain();
     };
-    sustainBtn.addEventListener("pointerup", endMomentary);
-    sustainBtn.addEventListener("pointercancel", endMomentary);
+    window.addEventListener("pointerup", endMomentaryIfMatch);
+    window.addEventListener("pointercancel", endMomentaryIfMatch);
     sustainLock.addEventListener("click", () => {
       this.sustainLocked = !this.sustainLocked;
       syncSustain();
@@ -820,10 +853,9 @@ export class StageModule {
     }
   }
 
-  _turnPage(delta) {
+  _turnPageBy(pageDelta) {
     if (!this.pdfDoc) return;
-    const step = this.scoreSpread === 2 ? 2 : 1;
-    const next = Math.max(1, Math.min(this.pdfTotal, this.pdfPage + delta * step));
+    const next = Math.max(1, Math.min(this.pdfTotal, this.pdfPage + pageDelta));
     if (next !== this.pdfPage) {
       this.pdfPage = next;
       const vp = this.root.querySelector("#stage-score-pages");
@@ -833,6 +865,11 @@ export class StageModule {
       }
       this._renderPdfPages();
     }
+  }
+
+  _turnPage(delta) {
+    const step = this.scoreSpread === 2 ? 2 : 1;
+    this._turnPageBy(delta * step);
   }
 
   async _renderSingleCanvas(pageNum, canvas, baseFitW, baseFitH, gen) {
