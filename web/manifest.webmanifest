@@ -1,14 +1,14 @@
 {
-  "id": "./mobile-app",
-  "name": "FP-30X Piano Studio",
-  "short_name": "FP-30X 练琴",
-  "description": "面向 Roland FP-30X 的古典钢琴识谱特训与练琴记忆手账（支持离线刷题与双向同步）",
-  "start_url": "./mobile.html",
+  "id": "./jellyfish-studio",
+  "name": "Jellyfish Studio",
+  "short_name": "Jellyfish",
+  "description": "Jellyfish Studio · 施坦威 88 键等比例大键盘演奏台、古典识谱与练琴工作室",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait-primary",
-  "background_color": "#0f1012",
-  "theme_color": "#0f1012",
+  "orientation": "any",
+  "background_color": "#070a10",
+  "theme_color": "#070a10",
   "icons": [
     {
       "src": "./assets/icon-192.png?v=2",

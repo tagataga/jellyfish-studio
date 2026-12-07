@@ -8,19 +8,22 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="FP-30X 练琴" />
+  <meta name="apple-mobile-web-app-title" content="Jellyfish Studio" />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=2" />
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=2" />
-  <title>FP-30X 练琴 · 移动伴侣</title>
+  <title>Jellyfish Studio · 移动伴侣</title>
   <link rel="stylesheet" href="css/mobile.css" />
 </head>
 <body>
   <header class="m-topbar">
-    <span class="m-brand">FP-30X 练琴</span>
-    <button type="button" class="m-sync-trigger" id="m-top-sync-btn">
-      <span id="m-sync-badge">离线就绪</span>
-    </button>
+    <span class="m-brand">Jellyfish Studio</span>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <button type="button" class="m-sync-trigger" id="m-hard-refresh-btn" title="一键刷新最新版本（保留施坦威音源）">🔄</button>
+      <button type="button" class="m-sync-trigger" id="m-top-sync-btn">
+        <span id="m-sync-badge">离线就绪</span>
+      </button>
+    </div>
   </header>
 
   <main class="m-main">

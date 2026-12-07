@@ -7,8 +7,8 @@
 
 const NOTE_NAMES_SHARP = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
-export function midiToFreq(midi) {
-  return 440 * Math.pow(2, (midi - 69) / 12);
+export function midiToFreq(midi, tuningA4 = 440) {
+  return tuningA4 * Math.pow(2, (midi - 69) / 12);
 }
 
 export function midiToNoteName(midi) {
@@ -72,6 +72,12 @@ const PROFILES = {
   },
 };
 
+const SPACE_PRESETS = {
+  dry: { label: "琴房干声", wetScale: 0.25 },
+  salon: { label: "沙龙共鸣", wetScale: 1.0 },
+  hall: { label: "音乐厅", wetScale: 1.85 },
+};
+
 export class PianoAudioEngine {
   constructor() {
     this.ctx = null;
@@ -85,8 +91,10 @@ export class PianoAudioEngine {
     this.volume = 0.82;
     this.muted = false;
     this.sustainDown = false;
+    this.tuningA4 = 440; // 支持 440Hz / 442Hz 古典基准音高
+    this.space = "salon"; // dry | salon | hall
 
-    this.activeVoices = new Map(); // midi -> voice
+    this.activeVoices = new Map(); // midi -> Array<voice>
     this.sustainedNotes = new Set();
 
     // 本地热插拔真实钢琴采样缓冲池（支持 88 键逐键实录 + 渐进并发加载 + iOS 延迟解码兜底）
@@ -165,13 +173,29 @@ export class PianoAudioEngine {
   _applyProfileGains() {
     if (!this.dryGain || !this.wetGain) return;
     const cfg = PROFILES[this.profile] || PROFILES.grand_warm;
-    this.dryGain.gain.value = 1 - cfg.reverbWet * 0.45;
-    this.wetGain.gain.value = cfg.reverbWet;
+    const spaceCfg = SPACE_PRESETS[this.space] || SPACE_PRESETS.salon;
+    const wet = Math.min(0.42, cfg.reverbWet * spaceCfg.wetScale);
+    this.dryGain.gain.value = 1 - wet * 0.35;
+    this.wetGain.gain.value = wet;
   }
 
   setProfile(profile) {
     if (PROFILES[profile]) {
       this.profile = profile;
+      this._applyProfileGains();
+    }
+  }
+
+  setTuning(hz) {
+    const val = Number(hz);
+    if (val >= 415 && val <= 466) {
+      this.tuningA4 = val;
+    }
+  }
+
+  setSpace(space) {
+    if (SPACE_PRESETS[space]) {
+      this.space = space;
       this._applyProfileGains();
     }
   }
@@ -292,8 +316,8 @@ export class PianoAudioEngine {
     const now = ctx.currentTime;
     const vel = Math.max(0.08, Math.min(1.0, velocity));
 
-    // 同键重击时柔和收敛上一个未结束发声，避免叠加浑浊
-    this._releaseVoice(midi, 0.06);
+    // 同键重击时柔和收敛最旧一层残响，保留真三角琴自然叠层共鸣而不硬切
+    this._softRetriggerVoice(midi);
     this.sustainedNotes.delete(midi);
     if (this._pendingRawBuffers.size > 0) {
       this._flushPendingDecodes();
@@ -306,7 +330,7 @@ export class PianoAudioEngine {
     }
 
     const cfg = activeProfile.isSampled ? PROFILES.grand_warm : activeProfile;
-    const freq = midiToFreq(midi);
+    const freq = midiToFreq(midi, this.tuningA4);
     // 音高越高衰减越快，模拟物理琴弦特性
     const pitchNorm = (midi - 21) / 87;
     const decayTime = (4.1 - pitchNorm * 3.1) * cfg.decayScale;
@@ -414,13 +438,34 @@ export class PianoAudioEngine {
     });
 
     const voice = { voiceGain, nodes, released: false };
-    this.activeVoices.set(midi, voice);
+    this._pushVoice(midi, voice);
+  }
+
+  _pushVoice(midi, voice) {
+    const list = this.activeVoices.get(midi) || [];
+    list.push(voice);
+    // 限制单键最多同时叠 3 层残响，兼顾真琴共鸣与性能
+    while (list.length > 3) {
+      const oldest = list.shift();
+      this._fadeOutSingleVoice(oldest, 0.08);
+    }
+    this.activeVoices.set(midi, list);
+  }
+
+  _softRetriggerVoice(midi) {
+    const list = this.activeVoices.get(midi);
+    if (!list || list.length === 0) return;
+    const fadeSec = this.sustainDown ? 0.45 : 0.14;
+    for (const v of list) {
+      this._fadeOutSingleVoice(v, fadeSec);
+    }
+    this.activeVoices.set(midi, list.filter((v) => !v.released));
   }
 
   _triggerSampleVoice(midi, vel, now) {
     const ctx = this.ctx;
     let buffer = this.sampleMap.get(midi);
-    let playbackRate = 1.0;
+    let playbackRate = this.tuningA4 / 440;
 
     if (!buffer) {
       let nearest = this.sampleBank[0];
@@ -433,12 +478,12 @@ export class PianoAudioEngine {
         }
       }
       buffer = nearest.buffer;
-      playbackRate = Math.pow(2, (midi - nearest.midi) / 12);
+      playbackRate = Math.pow(2, (midi - nearest.midi) / 12) * (this.tuningA4 / 440);
     }
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
-    if (playbackRate !== 1.0) {
+    if (Math.abs(playbackRate - 1.0) > 0.0001) {
       src.playbackRate.value = playbackRate;
     }
 
@@ -470,17 +515,25 @@ export class PianoAudioEngine {
     outNode.connect(this.wetGain);
 
     src.start(now);
-    this.activeVoices.set(midi, { voiceGain, nodes: [src], released: false });
+    const voice = { voiceGain, nodes: [src], released: false };
+    src.onended = () => {
+      voice.released = true;
+    };
+    this._pushVoice(midi, voice);
   }
 
   noteOff(midi) {
+    // 还原真钢琴物理构造：极高音区（F#6 / MIDI 89 以上）无制音器，自然衰减不截断
+    if (midi >= 89) {
+      return;
+    }
     if (this.sustainDown) {
       if (this.activeVoices.has(midi)) {
         this.sustainedNotes.add(midi);
       }
       return;
     }
-    this._releaseVoice(midi, 0.22);
+    this._releaseVoice(midi, 0.25);
   }
 
   setSustain(isDown) {
@@ -489,14 +542,13 @@ export class PianoAudioEngine {
     this.sustainDown = next;
     if (!next) {
       for (const midi of this.sustainedNotes) {
-        this._releaseVoice(midi, 0.28);
+        this._releaseVoice(midi, 0.30);
       }
       this.sustainedNotes.clear();
     }
   }
 
-  _releaseVoice(midi, releaseSec) {
-    const voice = this.activeVoices.get(midi);
+  _fadeOutSingleVoice(voice, releaseSec) {
     if (!voice || voice.released || !this.ctx) return;
     voice.released = true;
     const now = this.ctx.currentTime;
@@ -514,6 +566,14 @@ export class PianoAudioEngine {
       });
     } catch {
       // ignore
+    }
+  }
+
+  _releaseVoice(midi, releaseSec) {
+    const list = this.activeVoices.get(midi);
+    if (!list || list.length === 0 || !this.ctx) return;
+    for (const voice of list) {
+      this._fadeOutSingleVoice(voice, releaseSec);
     }
     this.activeVoices.delete(midi);
   }

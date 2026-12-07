@@ -994,6 +994,26 @@ function initEvents() {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
   document.getElementById("m-top-sync-btn").addEventListener("click", () => switchTab("sync"));
+  document.getElementById("m-hard-refresh-btn")?.addEventListener("click", async () => {
+    toast("正在刷新 Jellyfish Studio（保留本地施坦威音源）...");
+    try {
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(
+          keys.filter((k) => !k.includes("steinway-samples")).map((k) => caches.delete(k))
+        );
+      }
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update().catch(() => {})));
+      }
+    } catch {
+      // ignore
+    }
+    const u = new URL(window.location.href);
+    u.searchParams.set("_r", String(Date.now()));
+    window.location.replace(u.toString());
+  });
 
   // 识谱难度切换
   document.getElementById("m-level-bar").addEventListener("click", (e) => {

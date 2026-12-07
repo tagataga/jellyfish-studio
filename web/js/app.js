@@ -6,6 +6,7 @@
 import { PianoAudioEngine, midiToNoteName } from "./audio-engine.js";
 import { MidiBridge, DEMO_PERFORMANCES } from "./midi-bridge.js";
 import { PianoKeyboardView } from "./piano-keyboard.js";
+import { StageModule } from "./stage-module.js";
 import { QuizModule } from "./quiz-module.js";
 import { MemoryModule } from "./memory-module.js";
 import { LibraryModule } from "./library-module.js";
@@ -53,7 +54,7 @@ const api = {
 };
 
 const state = {
-  view: "overview", // overview | quiz | memory | library
+  view: "stage", // stage | overview | quiz | memory | library | roulette
   settings: {},
   pieces: [],
   calendar: { calendar: [], streak_days: 0, today_minutes: 0, today_quiz_attempts: 0 },
@@ -68,6 +69,7 @@ const state = {
 const audio = new PianoAudioEngine();
 const midi = new MidiBridge(audio);
 let keyboardView = null;
+let stageMod = null;
 let quizMod = null;
 let memoryMod = null;
 let libraryMod = null;
@@ -88,6 +90,10 @@ function showToast(msg, kind = "normal") {
 
 function switchView(nextView) {
   state.view = nextView;
+  document.body.classList.toggle("view-is-stage", nextView === "stage");
+  if (nextView !== "stage") {
+    document.body.classList.remove("is-pure-stage");
+  }
   document.querySelectorAll("[data-nav-view]").forEach((btn) => {
     btn.classList.toggle("is-active", btn.dataset.navView === nextView);
   });
@@ -103,6 +109,45 @@ function switchView(nextView) {
   if (nextView === "overview") {
     renderOverview();
   }
+  if (nextView === "stage") {
+    const dock = document.getElementById("piano-dock");
+    if (dock?.classList.contains("is-collapsed")) {
+      dock.classList.remove("is-collapsed");
+      const btn = document.getElementById("dock-collapse-btn");
+      if (btn) btn.textContent = "收起";
+    }
+    syncDockCssHeight();
+  }
+}
+
+function syncDockCssHeight() {
+  const dock = document.getElementById("piano-dock");
+  if (!dock) return;
+  const h = dock.getBoundingClientRect().height || 180;
+  document.documentElement.style.setProperty("--dock-total-h", `${Math.round(h)}px`);
+}
+
+async function hardRefreshApp() {
+  showToast("正在刷新 Jellyfish Studio（保留本地施坦威音源）...");
+  try {
+    if ("caches" in window) {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((k) => !k.includes("steinway-samples"))
+          .map((k) => caches.delete(k))
+      );
+    }
+    if ("serviceWorker" in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.update().catch(() => {})));
+    }
+  } catch {
+    // ignore
+  }
+  const url = new URL(window.location.href);
+  url.searchParams.set("_r", String(Date.now()));
+  window.location.replace(url.toString());
 }
 
 function renderOverview() {
@@ -299,6 +344,10 @@ function setupDockControls() {
   const dock = document.getElementById("piano-dock");
   const toggleBtn = document.getElementById("dock-collapse-btn");
   const profileSelect = document.getElementById("dock-audio-profile");
+  const zoomSlider = document.getElementById("dock-zoom-slider");
+  const zoomMinus = document.getElementById("dock-zoom-minus");
+  const zoomPlus = document.getElementById("dock-zoom-plus");
+  const zoomReadout = document.getElementById("dock-zoom-readout");
   const octaveMinus = document.getElementById("dock-oct-minus");
   const octavePlus = document.getElementById("dock-oct-plus");
   const octaveReadout = document.getElementById("dock-oct-readout");
@@ -310,8 +359,39 @@ function setupDockControls() {
 
   toggleBtn.addEventListener("click", () => {
     const collapsed = dock.classList.toggle("is-collapsed");
-    toggleBtn.textContent = collapsed ? "展开 88 键琴条" : "收起琴条";
+    toggleBtn.textContent = collapsed ? "展开" : "收起";
+    window.setTimeout(syncDockCssHeight, 30);
   });
+
+  const updateZoomUi = (ratio) => {
+    const pct = Math.round(ratio * 100);
+    if (zoomSlider) zoomSlider.value = String(pct);
+    if (zoomReadout) {
+      const vis = keyboardView ? Math.round((keyboardView.scrollerEl?.clientWidth || 1000) / keyboardView.whiteKeyWidth) : 16;
+      zoomReadout.textContent = `${vis}白键`;
+    }
+    syncDockCssHeight();
+  };
+
+  if (zoomSlider) {
+    zoomSlider.value = String(Math.round(keyboardView.zoomRatio * 100));
+    zoomSlider.addEventListener("input", () => {
+      const r = Number(zoomSlider.value) / 100;
+      keyboardView.applyZoom(r, { preserveCenter: true, save: true });
+      updateZoomUi(r);
+    });
+  }
+  zoomMinus?.addEventListener("click", () => {
+    const r = Math.max(0, keyboardView.zoomRatio - 0.14);
+    keyboardView.applyZoom(r, { preserveCenter: true, save: true });
+    updateZoomUi(r);
+  });
+  zoomPlus?.addEventListener("click", () => {
+    const r = Math.min(1, keyboardView.zoomRatio + 0.14);
+    keyboardView.applyZoom(r, { preserveCenter: true, save: true });
+    updateZoomUi(r);
+  });
+  updateZoomUi(keyboardView.zoomRatio);
 
   profileSelect.addEventListener("change", async () => {
     const val = profileSelect.value;
@@ -331,7 +411,7 @@ function setupDockControls() {
 
   const updateOctaveLabel = () => {
     const base = 3 + midi.octaveOffset;
-    octaveReadout.textContent = `键盘 C${base}–E${base + 2}`;
+    octaveReadout.textContent = `C${base}–E${base + 2}`;
   };
 
   octaveMinus.addEventListener("click", () => {
@@ -359,7 +439,7 @@ function setupDockControls() {
   });
 
   midi.on("pedal", ({ down }) => {
-    pedalReadout.textContent = down ? "延音踏板：踩下" : "延音踏板：抬起";
+    pedalReadout.textContent = down ? "延音：踩下" : "延音：抬起";
     pedalReadout.classList.toggle("is-pedal-down", down);
   });
 
@@ -530,13 +610,36 @@ function setupMobileSyncDialog() {
 }
 
 async function bootstrap() {
-  keyboardView = new PianoKeyboardView(document.getElementById("piano-keyboard-mount"), midi);
+  keyboardView = new PianoKeyboardView(
+    document.getElementById("piano-keyboard-mount"),
+    midi,
+    {
+      minimapEl: document.getElementById("piano-minimap"),
+      onHeightChange: ({ visibleWhiteKeys }) => {
+        const readout = document.getElementById("dock-zoom-readout");
+        if (readout && visibleWhiteKeys) {
+          readout.textContent = `${Math.max(7, Math.round(visibleWhiteKeys))}白键`;
+        }
+        syncDockCssHeight();
+      },
+    }
+  );
   setupDockControls();
   setupSettingsDialog();
   setupMobileSyncDialog();
 
+  document.getElementById("hard-refresh-btn")?.addEventListener("click", hardRefreshApp);
+
   document.querySelectorAll("[data-nav-view]").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.navView));
+  });
+
+  stageMod = new StageModule({
+    rootEl: document.getElementById("view-stage"),
+    midiBridge: midi,
+    audioEngine: audio,
+    keyboardView,
+    notify: (msg, kind) => showToast(msg, kind || "normal"),
   });
 
   quizMod = new QuizModule({
@@ -657,9 +760,17 @@ async function bootstrap() {
   }
 
   renderOverview();
-  switchView("overview");
+  switchView("stage");
   await midi.initWebMidi();
-  window.setTimeout(() => keyboardView.centerMiddleC(), 120);
+  window.setTimeout(() => {
+    keyboardView.centerMiddleC(false);
+    syncDockCssHeight();
+  }, 120);
+}
+
+// 注册 Service Worker（桌面/iPad 同样享受施坦威 88 键永久缓存与一键热刷新）
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register(`${BASE_PATH}/sw.js`).catch(() => {});
 }
 
 bootstrap();

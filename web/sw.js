@@ -2,13 +2,17 @@
  * FP-30X Piano Studio 移动端离线缓存 Service Worker（兼容根路径与 /piano/ 反向代理前缀）
  */
 
-const CACHE_NAME = "fp30x-mobile-v4";
+const CACHE_NAME = "jellyfish-shell-v5";
 const SAMPLE_CACHE_NAME = "fp30x-steinway-samples-v1";
 const REL_ASSETS = [
-  "mobile.html",
   "index.html",
+  "mobile.html",
   "manifest.webmanifest",
+  "css/studio.css",
   "css/mobile.css",
+  "js/app.js",
+  "js/stage-module.js",
+  "js/piano-keyboard.js",
   "js/mobile-app.js",
   "js/roulette-module.js",
   "js/audio-engine.js",

@@ -7,22 +7,35 @@
   <meta name="theme-color" content="#0f1012" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="FP-30X 练琴" />
+  <meta name="apple-mobile-web-app-title" content="Jellyfish Studio" />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=2" />
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=2" />
-  <title>FP-30X Piano Studio · 古典练琴与识谱工作室</title>
+  <title>Jellyfish Studio · 施坦威演奏台与古典练琴工作室</title>
   <link rel="stylesheet" href="css/studio.css" />
 </head>
-<body>
+<body class="view-is-stage">
+  <!-- 全站深海未来感一笔画水母氛围背景层（极克制低透明度，绝不抢眼） -->
+  <div class="jf-ambient-bg" aria-hidden="true">
+    <svg class="jf-ambient-svg" viewBox="0 0 360 400" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"
+        d="M 118 352 C 104 310, 128 274, 114 236 C 104 208, 86 192, 92 170 C 96 154, 110 156, 102 138 C 94 114, 124 58, 182 56 C 242 54, 272 110, 260 144 C 252 164, 232 168, 214 162 C 194 156, 174 174, 152 164 C 132 155, 114 166, 112 146 C 110 120, 140 84, 182 84 C 218 84, 238 112, 232 138 C 226 164, 188 164, 174 196 C 160 228, 182 264, 166 306 C 156 332, 166 356, 174 374 C 182 346, 198 318, 196 280 C 194 242, 208 214, 224 188 C 238 166, 250 184, 242 214 C 234 244, 254 276, 238 320 C 230 342, 236 358, 244 368" />
+    </svg>
+  </div>
+
   <header class="topbar">
     <div class="topbar__inner">
       <div class="brand">
-        <span class="brand__title">FP-30X Studio</span>
+        <svg class="brand__mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
+            d="M11 27 C10 22,12 19,10 15 C8 12,11 6,16 6 C21 6,24 12,22 15 C20 17,17 16,15 17 C13 18,16 22,15 28 M19 16 C20 20,21 23,20 27" />
+        </svg>
+        <span class="brand__title">Jellyfish Studio</span>
       </div>
 
       <nav class="main-nav" aria-label="主工作区导航">
-        <button type="button" class="nav-link is-active" data-nav-view="overview">今日概览</button>
+        <button type="button" class="nav-link is-active" data-nav-view="stage">演奏台</button>
+        <button type="button" class="nav-link" data-nav-view="overview">今日概览</button>
         <button type="button" class="nav-link" data-nav-view="quiz">识谱特训</button>
         <button type="button" class="nav-link" data-nav-view="memory">练琴手账</button>
         <button type="button" class="nav-link" data-nav-view="library">乐谱与同步</button>
@@ -30,26 +43,28 @@
       </nav>
 
       <div class="topbar__right">
-        <span class="midi-status" id="midi-status-text">正在探测 MIDI 设备...</span>
-        <button type="button" class="btn btn-subtle btn-sm" id="open-mobile-sync-btn">手机同步</button>
+        <span class="midi-status" id="midi-status-text">正在探测 MIDI...</span>
+        <button type="button" class="btn btn-subtle btn-sm btn-icon-refresh" id="hard-refresh-btn" title="一键刷新最新版本（保留已缓存施坦威音源）">🔄</button>
+        <button type="button" class="btn btn-subtle btn-sm" id="open-mobile-sync-btn">同步</button>
         <button type="button" class="btn btn-subtle btn-sm" id="open-settings-btn">设置</button>
       </div>
     </div>
   </header>
 
   <main class="workspace-main">
-    <div id="view-overview" data-view-panel="overview"></div>
+    <div id="view-stage" data-view-panel="stage"></div>
+    <div id="view-overview" data-view-panel="overview" hidden></div>
     <div id="view-quiz" data-view-panel="quiz" hidden></div>
     <div id="view-memory" data-view-panel="memory" hidden></div>
     <div id="view-library" data-view-panel="library" hidden></div>
     <div id="view-roulette" data-view-panel="roulette" hidden></div>
   </main>
 
-  <section class="piano-dock" id="piano-dock" aria-label="88 键交互钢琴条">
+  <section class="piano-dock" id="piano-dock" aria-label="88 键等比例施坦威钢琴">
     <div class="piano-dock__bar">
       <div class="dock-left">
-        <strong class="dock-note tabular" id="dock-note-readout">88 键就绪（电脑键 Z–M / Q–P 或鼠标直弹）</strong>
-        <span class="dock-pedal" id="dock-pedal-readout">延音踏板：抬起</span>
+        <strong class="dock-note tabular" id="dock-note-readout">88 键施坦威就绪</strong>
+        <span class="dock-pedal" id="dock-pedal-readout">延音：抬起</span>
       </div>
 
       <div class="dock-controls">
@@ -63,25 +78,37 @@
           </select>
         </label>
 
+        <div class="dock-zoom-group" title="等比例缩放键盘（锁定真琴键长宽比，最高达横屏一半）">
+          <button type="button" class="btn btn-subtle btn-xs" id="dock-zoom-minus" aria-label="缩小键盘">−</button>
+          <input type="range" id="dock-zoom-slider" min="0" max="100" step="1" value="68" aria-label="等比例键盘缩放" />
+          <button type="button" class="btn btn-subtle btn-xs" id="dock-zoom-plus" aria-label="放大键盘">+</button>
+          <span class="dock-zoom-label tabular" id="dock-zoom-readout">等比</span>
+        </div>
+
         <div class="dock-octave-group">
-          <button type="button" class="btn btn-subtle btn-xs" id="dock-oct-minus" title="降低八度（快捷键 [）">−8度</button>
-          <span class="tabular dock-oct-label" id="dock-oct-readout">键盘 C3–E5</span>
-          <button type="button" class="btn btn-subtle btn-xs" id="dock-oct-plus" title="升高八度（快捷键 ]）">+8度</button>
+          <button type="button" class="btn btn-subtle btn-xs" id="dock-oct-minus" title="电脑键盘降八度（[）">−8</button>
+          <span class="tabular dock-oct-label" id="dock-oct-readout">C3–E5</span>
+          <button type="button" class="btn btn-subtle btn-xs" id="dock-oct-plus" title="电脑键盘升八度（]）">+8</button>
         </div>
 
         <label class="toggle-inline">
-          <input type="checkbox" id="dock-keyhints-toggle" checked />
-          <span>键位提示</span>
+          <input type="checkbox" id="dock-keyhints-toggle" />
+          <span>键位</span>
         </label>
 
         <label class="dock-vol-wrap">
           <span>音量</span>
-          <input type="range" id="dock-volume" min="0" max="1" step="0.02" value="0.78" />
+          <input type="range" id="dock-volume" min="0" max="1" step="0.02" value="0.82" />
         </label>
 
         <button type="button" class="btn btn-subtle btn-xs" id="dock-stop-demo" hidden>停止示范</button>
-        <button type="button" class="link-btn" id="dock-collapse-btn">收起琴条</button>
+        <button type="button" class="link-btn" id="dock-collapse-btn">收起</button>
       </div>
+    </div>
+
+    <!-- 88 键极简缩略导览条：手指滑动快速切换音区，与弹琴区物理分离 -->
+    <div class="piano-minimap-row">
+      <div class="piano-minimap" id="piano-minimap" aria-label="88 键音区全景导览条"></div>
     </div>
 
     <div class="piano-scroller">
