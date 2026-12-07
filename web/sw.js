@@ -2,7 +2,7 @@
  * FP-30X Piano Studio 移动端离线缓存 Service Worker（兼容根路径与 /piano/ 反向代理前缀）
  */
 
-const CACHE_NAME = "jellyfish-shell-v11";
+const CACHE_NAME = "jellyfish-shell-v12";
 const SAMPLE_CACHE_NAME = "fp30x-steinway-samples-v1";
 const REL_ASSETS = [
   "index.html",

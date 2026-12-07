@@ -41,6 +41,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -472,6 +476,18 @@ body.view-is-stage.is-pure-stage .workspace-main {
   max-height: 205px;
 }
 
+.stage-staff-mount .staff-line {
+  stroke: rgba(214, 230, 255, 0.34);
+}
+
+.stage-staff-mount .staff-clef-stroke {
+  stroke: rgba(226, 238, 255, 0.72);
+}
+
+.stage-staff-mount .staff-clef-fill {
+  fill: rgba(226, 238, 255, 0.72);
+}
+
 .staff-barline--measure {
   stroke: rgba(210, 228, 255, 0.22);
   stroke-width: 1.1;
@@ -714,17 +730,18 @@ body.view-is-stage.is-pure-stage .workspace-main {
   margin-left: auto;
 }
 
-/* ---------------- 乐谱剧场模式：自动占满琴键以外全部空间 ---------------- */
+/* ---------------- 乐谱剧场模式：严格固定定位，100% 占满琴键以外全部空间 ---------------- */
 .stage-score-stand {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-  height: 100%;
-  width: 100%;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: var(--dock-total-h, 240px);
   display: flex;
   flex-direction: column;
   padding: 0;
-  z-index: 2;
+  background: #080b11;
+  z-index: 42;
 }
 
 .stage-score-stand[hidden] {
