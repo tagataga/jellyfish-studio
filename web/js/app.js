@@ -93,6 +93,7 @@ function switchView(nextView) {
   document.body.classList.toggle("view-is-stage", nextView === "stage");
   if (nextView !== "stage") {
     document.body.classList.remove("is-pure-stage");
+    document.body.classList.remove("is-score-theater");
   }
   document.querySelectorAll("[data-nav-view]").forEach((btn) => {
     btn.classList.toggle("is-active", btn.dataset.navView === nextView);
@@ -632,7 +633,7 @@ async function bootstrap() {
         }
         syncDockCssHeight();
         if (stageMod?.scoreMode && stageMod?.pdfDoc) {
-          stageMod._renderPdfPages();
+          stageMod._schedulePdfRender(80);
         }
       },
       onModeChange: (mode) => {

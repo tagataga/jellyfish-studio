@@ -44,6 +44,7 @@ export class PianoKeyboardView {
     this.showKeyHints = false;
     this.glissandoEnabled = true;
     this.leverVelocityEnabled = true;
+    this.gestureLockEnabled = true; // App 内一键开关：屏蔽 iPadOS Safari 多指误触手势
 
     this.viewMode = this._loadSavedMode(); // 'zoom' | 'dual88'
     this.zoomRatio = this._loadSavedZoom();
@@ -225,6 +226,11 @@ export class PianoKeyboardView {
     this.leverVelocityEnabled = Boolean(flag);
   }
 
+  setGestureLock(flag) {
+    this.gestureLockEnabled = Boolean(flag);
+    this.container.classList.toggle("is-gesture-unlocked", !this.gestureLockEnabled);
+  }
+
   syncExternalSustain(down, locked = null) {
     if (locked !== null) this.sustainLocked = Boolean(locked);
     this._inlineSustainBtn?.classList.toggle("is-down", Boolean(down || this.sustainLocked));
@@ -388,8 +394,9 @@ export class PianoKeyboardView {
       root.appendChild(singleTrack);
     }
 
-    // 彻底封死 iPadOS Safari 多指缩放、三指编辑工具栏、双击放大与长按选区
+    // 受 App 内手势锁按钮控制：开启时彻底屏蔽 Safari 多指缩放、三指编辑栏、双击放大与长按选区
     const blockIosGestures = (e) => {
+      if (!this.gestureLockEnabled) return;
       if (e.target.closest?.(".dual-ped-lock")) return;
       e.preventDefault();
     };

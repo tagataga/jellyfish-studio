@@ -179,7 +179,11 @@ export class StageModule {
     this.pdfTotal = 0;
     this.pdfTitle = "";
     this.pdfZoom = 1.0; // 1.0 = 精准原比例适配当前视口，支持 0.6..2.8 自由缩放
-    this._pdfRendering = false;
+    this._pdfRenderGen = 0;
+    this._pdfRenderTasks = [];
+    this._pdfResizeTimer = null;
+    this._scoreBarCollapsed = false;
+    this.gestureLockEnabled = true;
     this._localObjectUrl = null;
     this._lastPedalTapAt = 0;
 
@@ -290,6 +294,15 @@ export class StageModule {
             <!-- 滑奏符号（gliss.） -->
             <button type="button" class="jf-pill jf-pill--serif is-active" id="stage-gliss-btn" title="Glissando Slide">gliss.</button>
 
+            <!-- App 内一键防误触手势锁（关闭/开启多指手势拦截） -->
+            <button type="button" class="jf-pill jf-pill--icon is-active" id="stage-gesture-lock" title="Touch Gesture Lock / 开启或关闭 iOS 防误触手势拦截">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.45">
+                <rect x="3.5" y="7.2" width="9" height="6.8" rx="1.8"/>
+                <path d="M5.5 7.2V5.1a2.5 2.5 0 0 1 5 0v2.1"/>
+              </svg>
+              <span>Touch</span>
+            </button>
+
             <!-- 纯享全屏图标 -->
             <button type="button" class="jf-pill jf-pill--icon" id="stage-pure-btn" title="Zen Fullscreen / 纯享全屏">
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.45">
@@ -318,9 +331,13 @@ export class StageModule {
           </div>
         </div>
 
-        <!-- 中央主区 B：自由缩放双页迷你乐谱架（Score Stand，绝不拉伸变形） -->
+        <!-- 中央主区 B：全屏剧场式双页 PDF 乐谱架（自动占满琴键以外全部空间，严格原比例自由缩放） -->
         <div class="stage-score-stand" id="stage-score-stand" hidden>
-          <div class="score-stand-bar">
+          <button type="button" class="score-bar-restore" id="stage-score-bar-restore" hidden title="展开乐谱工具栏">
+            <span>Score ▾</span>
+          </button>
+
+          <div class="score-stand-bar" id="stage-score-bar">
             <div class="score-stand-left">
               <select id="stage-score-select" class="field-input field-input--xs score-select"></select>
               <button type="button" class="jf-chip" id="stage-score-local-btn" title="Open Local PDF / 打开本地 PDF">+ PDF</button>
@@ -344,14 +361,19 @@ export class StageModule {
                 <button type="button" class="mode-seg__btn" data-spread="1" title="Single Page">1P</button>
                 <button type="button" class="mode-seg__btn is-active" data-spread="2" title="Two Pages Side-by-Side">2P</button>
               </div>
-              <button type="button" class="jf-chip" id="stage-score-close" title="Close Score Stand">✕</button>
+              <div class="mode-seg mode-seg--xs" role="group" aria-label="Keyboard layout">
+                <button type="button" class="mode-seg__btn" data-kb-mode="dual88" title="Dual 88">88</button>
+                <button type="button" class="mode-seg__btn is-active" data-kb-mode="zoom" title="1:1 Zoom">1:1</button>
+              </div>
+              <button type="button" class="jf-chip" id="stage-score-bar-collapse" title="收起浮条让谱面 100% 无遮挡">▴</button>
+              <button type="button" class="jf-chip" id="stage-score-close" title="退出乐谱模式">✕</button>
             </div>
           </div>
 
           <div class="score-stand-pages" id="stage-score-pages">
             <div class="score-empty-hint" id="stage-score-empty">
               <p>选择上方谱库曲目，或点 <strong>+ PDF</strong> 现场载入本地/IMSLP 乐谱</p>
-              <p class="muted-note">严格保持原比例绝不拉伸 · 支持上方 −/+ 自由缩放、滑动浏览与 FP-30X 免抬手翻页</p>
+              <p class="muted-note">自动占满琴键以外全部空间 · 严格原比例自由缩放 · 支持 FP-30X 最低音 A0 / 双击踏板翻页</p>
             </div>
             <div class="score-canvas-pair" id="stage-score-canvas-pair" hidden>
               <div class="score-page-slot" id="stage-page-slot-1">
@@ -525,6 +547,32 @@ export class StageModule {
       }
     });
 
+    // 乐谱浮条收折/展开（收折后 100% 无遮挡看谱）
+    const scoreBar = this.root.querySelector("#stage-score-bar");
+    const restoreBtn = this.root.querySelector("#stage-score-bar-restore");
+    this.root.querySelector("#stage-score-bar-collapse").addEventListener("click", () => {
+      this._scoreBarCollapsed = true;
+      scoreBar.hidden = true;
+      restoreBtn.hidden = false;
+      this._schedulePdfRender(30);
+    });
+    restoreBtn.addEventListener("click", () => {
+      this._scoreBarCollapsed = false;
+      scoreBar.hidden = false;
+      restoreBtn.hidden = true;
+      this._schedulePdfRender(30);
+    });
+
+    // ResizeObserver 自动感知琴键缩放或屏幕旋转，实时重新铺满琴键以外全部空间
+    if (typeof ResizeObserver !== "undefined") {
+      this._scoreResizeObs = new ResizeObserver(() => {
+        if (this.scoreMode && this.pdfDoc) {
+          this._schedulePdfRender(90);
+        }
+      });
+      this._scoreResizeObs.observe(pagesViewport);
+    }
+
     // 实时五线谱演奏流：回放 / 导出 MIDI / 导出 PDF / 清空
     this.root.querySelector("#stage-replay-btn").addEventListener("click", () => this._toggleReplay());
     this.root.querySelector("#stage-export-midi").addEventListener("click", () => {
@@ -592,6 +640,19 @@ export class StageModule {
       glissBtn.classList.toggle("is-active", next);
     });
 
+    // App 内一键防误触手势锁（控制 Safari 多指/三指/缩放拦截）
+    const gestureLockBtn = this.root.querySelector("#stage-gesture-lock");
+    gestureLockBtn.addEventListener("click", () => {
+      this.gestureLockEnabled = !this.gestureLockEnabled;
+      this.keyboard.setGestureLock(this.gestureLockEnabled);
+      gestureLockBtn.classList.toggle("is-active", this.gestureLockEnabled);
+      this.notify?.(
+        this.gestureLockEnabled
+          ? "已锁定防误触手势（屏蔽三指栏与双指缩放；iPad 四/五指退桌面请用系统引导式访问）"
+          : "已关闭手势锁（恢复 Safari 默认多指手势）"
+      );
+    });
+
     // 纯享全屏
     const pureBtn = this.root.querySelector("#stage-pure-btn");
     pureBtn.addEventListener("click", () => {
@@ -604,9 +665,10 @@ export class StageModule {
       }, 60);
     });
 
-    // 在演奏台区域拦截 Safari 多指手势（放行 PDF 谱架内的自由双指缩放）
+    // 在演奏台区域受手势锁开关控制，拦截 Safari 多指手势（放行 PDF 谱架内的自由双指缩放）
     const stageCanvas = this.root.querySelector("#stage-canvas");
     const blockStageGesture = (e) => {
+      if (!this.gestureLockEnabled) return;
       if (e.target.closest?.("#stage-score-pages")) return;
       e.preventDefault();
     };
@@ -689,19 +751,32 @@ export class StageModule {
 
   _setScoreMode(flag) {
     this.scoreMode = Boolean(flag);
+    document.body.classList.toggle("is-score-theater", this.scoreMode);
     this.root.querySelector("#stage-score-toggle")?.classList.toggle("is-active", this.scoreMode);
     this.root.querySelector("#stage-art-center").hidden = this.scoreMode;
     this.root.querySelector("#stage-score-stand").hidden = !this.scoreMode;
 
-    // 首次开启乐谱架若还没选曲且谱库有曲，自动打开第一本乐谱省去多余点击
-    if (this.scoreMode && !this.pdfDoc && this.scores.length > 0) {
-      const first = this.scores[0];
-      const sel = this.root.querySelector("#stage-score-select");
-      if (sel) sel.value = String(first.id);
-      this._openPdfSource(withBase(`/api/scores/${first.id}/file`), first.title);
-    } else if (this.scoreMode && this.pdfDoc) {
-      window.setTimeout(() => this._renderPdfPages(), 60);
-    }
+    // 切换后立即让键盘和 CSS 变量刷新高度，确保乐谱精确占满琴键上方 100% 空间
+    window.setTimeout(() => {
+      this.keyboard.applyLayout({ preserveCenter: true, save: false });
+      if (this.scoreMode) {
+        if (!this.pdfDoc && this.scores.length > 0) {
+          const first = this.scores[0];
+          const sel = this.root.querySelector("#stage-score-select");
+          if (sel) sel.value = String(first.id);
+          this._openPdfSource(withBase(`/api/scores/${first.id}/file`), first.title);
+        } else if (this.pdfDoc) {
+          this._schedulePdfRender(30);
+        }
+      }
+    }, 50);
+  }
+
+  _schedulePdfRender(delayMs = 50) {
+    window.clearTimeout(this._pdfResizeTimer);
+    this._pdfResizeTimer = window.setTimeout(() => {
+      this._renderPdfPages();
+    }, delayMs);
   }
 
   async _openPdfSource(url, title = "") {
@@ -714,6 +789,9 @@ export class StageModule {
       this.pdfDoc = await loadingTask.promise;
       this.pdfTotal = this.pdfDoc.numPages;
       this.pdfPage = 1;
+      this.pdfZoom = 1.0;
+      const resetBtn = this.root.querySelector("#stage-pdf-zoom-reset");
+      if (resetBtn) resetBtn.textContent = "100%";
       this.pdfTitle = title;
       this.root.querySelector("#stage-score-empty").hidden = true;
       this.root.querySelector("#stage-score-canvas-pair").hidden = false;
@@ -729,14 +807,21 @@ export class StageModule {
     const next = Math.max(1, Math.min(this.pdfTotal, this.pdfPage + delta * step));
     if (next !== this.pdfPage) {
       this.pdfPage = next;
+      const vp = this.root.querySelector("#stage-score-pages");
+      if (vp) {
+        vp.scrollTop = 0;
+        vp.scrollLeft = 0;
+      }
       this._renderPdfPages();
     }
   }
 
-  async _renderSingleCanvas(pageNum, canvas, baseFitW, baseFitH) {
+  async _renderSingleCanvas(pageNum, canvas, baseFitW, baseFitH, gen) {
     const page = await this.pdfDoc.getPage(pageNum);
+    if (gen !== this._pdfRenderGen) return;
+
     const baseVp = page.getViewport({ scale: 1 });
-    // 100% 基准为原比例完整适配视口，再乘以用户自由缩放倍数 pdfZoom，严格锁定长宽比绝不拉伸
+    // 100% 基准严格按原比例铺满可用空间，再乘以用户自由缩放倍数 pdfZoom，绝不拉伸变形
     const fitScale = Math.min(baseFitW / baseVp.width, baseFitH / baseVp.height);
     const cssScale = Math.max(0.25, Math.min(4.5, fitScale * this.pdfZoom));
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -751,44 +836,61 @@ export class StageModule {
     canvas.style.height = `${cssH}px`;
 
     const ctx = canvas.getContext("2d", { alpha: false });
-    await page.render({ canvasContext: ctx, viewport: renderVp }).promise;
+    const task = page.render({ canvasContext: ctx, viewport: renderVp });
+    this._pdfRenderTasks.push(task);
+    try {
+      await task.promise;
+    } catch (err) {
+      if (err?.name !== "RenderingCancelledException") {
+        throw err;
+      }
+    }
   }
 
   async _renderPdfPages() {
-    if (!this.pdfDoc || this._pdfRendering) return;
+    if (!this.pdfDoc) return;
     const host = this.root.querySelector("#stage-score-pages");
     if (!host) return;
     const rect = host.getBoundingClientRect();
     if (rect.width < 80 || rect.height < 60) return;
 
-    this._pdfRendering = true;
-    try {
-      const slot2 = this.root.querySelector("#stage-page-slot-2");
-      const c1 = this.root.querySelector("#stage-pdf-canvas-1");
-      const c2 = this.root.querySelector("#stage-pdf-canvas-2");
-      const readout = this.root.querySelector("#stage-pdf-page-readout");
-      const pair = this.root.querySelector("#stage-score-canvas-pair");
-
-      const showSecond = this.scoreSpread === 2 && this.pdfPage + 1 <= this.pdfTotal;
-      slot2.hidden = !showSecond;
-
-      const availH = Math.max(80, rect.height - 16);
-      const availW = showSecond ? Math.max(120, (rect.width - 28) / 2) : Math.max(160, rect.width - 20);
-
-      await this._renderSingleCanvas(this.pdfPage, c1, availW, availH);
-      if (showSecond) {
-        await this._renderSingleCanvas(this.pdfPage + 1, c2, availW, availH);
+    // 取消未完成的旧渲染任务，确保每次缩放/翻页/调整键盘尺寸 100% 即刻生效不被吞掉
+    this._pdfRenderGen += 1;
+    const gen = this._pdfRenderGen;
+    for (const t of this._pdfRenderTasks) {
+      try {
+        t.cancel();
+      } catch {
+        // ignore
       }
+    }
+    this._pdfRenderTasks = [];
 
-      pair.classList.toggle("is-zoomed", this.pdfZoom > 1.02);
+    const slot2 = this.root.querySelector("#stage-page-slot-2");
+    const c1 = this.root.querySelector("#stage-pdf-canvas-1");
+    const c2 = this.root.querySelector("#stage-pdf-canvas-2");
+    const readout = this.root.querySelector("#stage-pdf-page-readout");
+    const pair = this.root.querySelector("#stage-score-canvas-pair");
 
-      if (readout) {
-        readout.textContent = showSecond
-          ? `P.${this.pdfPage}–${this.pdfPage + 1} / ${this.pdfTotal}`
-          : `P.${this.pdfPage} / ${this.pdfTotal}`;
-      }
-    } finally {
-      this._pdfRendering = false;
+    const showSecond = this.scoreSpread === 2 && this.pdfPage + 1 <= this.pdfTotal;
+    slot2.hidden = !showSecond;
+
+    const availH = Math.max(100, rect.height - 10);
+    const availW = showSecond ? Math.max(120, (rect.width - 20) / 2) : Math.max(160, rect.width - 12);
+
+    await this._renderSingleCanvas(this.pdfPage, c1, availW, availH, gen);
+    if (gen !== this._pdfRenderGen) return;
+    if (showSecond) {
+      await this._renderSingleCanvas(this.pdfPage + 1, c2, availW, availH, gen);
+      if (gen !== this._pdfRenderGen) return;
+    }
+
+    pair.classList.toggle("is-zoomed", this.pdfZoom > 1.02);
+
+    if (readout) {
+      readout.textContent = showSecond
+        ? `P.${this.pdfPage}–${this.pdfPage + 1} / ${this.pdfTotal}`
+        : `P.${this.pdfPage} / ${this.pdfTotal}`;
     }
   }
 

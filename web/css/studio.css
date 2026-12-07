@@ -63,7 +63,32 @@ body.view-is-stage {
   height: 100dvh;
 }
 
-body.is-pure-stage .topbar {
+body.is-pure-stage .topbar,
+body.is-score-theater .topbar {
+  display: none;
+}
+
+body.view-is-stage.is-score-theater .workspace-main {
+  height: calc(100dvh - var(--dock-total-h, 240px));
+}
+
+body.is-score-theater .stage-canvas {
+  padding: 0;
+}
+
+body.is-score-theater .stage-top-hud,
+body.is-score-theater .stage-bottom-hud {
+  display: none;
+}
+
+/* 乐谱剧场模式下让琴键上方 100% 空间归 PDF 乐谱，键盘工具栏自动精简 */
+body.is-score-theater .piano-dock__bar {
+  padding: 3px 12px;
+}
+
+body.is-score-theater .dock-left,
+body.is-score-theater .dock-octave-group,
+body.is-score-theater .dock-select-wrap {
   display: none;
 }
 
@@ -689,14 +714,16 @@ body.view-is-stage.is-pure-stage .workspace-main {
   margin-left: auto;
 }
 
-/* ---------------- 上半屏双页迷你乐谱架（Score Stand） ---------------- */
+/* ---------------- 乐谱剧场模式：自动占满琴键以外全部空间 ---------------- */
 .stage-score-stand {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
+  height: 100%;
+  width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 4px 0;
+  padding: 0;
   z-index: 2;
 }
 
@@ -704,17 +731,43 @@ body.view-is-stage.is-pure-stage .workspace-main {
   display: none;
 }
 
+.score-bar-restore {
+  position: absolute;
+  top: max(8px, env(safe-area-inset-top));
+  right: 12px;
+  z-index: 12;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(190, 218, 255, 0.25);
+  background: rgba(9, 13, 21, 0.78);
+  color: var(--text);
+  font-size: 0.78rem;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  cursor: pointer;
+}
+
+.score-bar-restore[hidden] {
+  display: none;
+}
+
 .score-stand-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  padding: 4px 10px;
-  border-radius: 10px;
-  background: rgba(12, 18, 29, 0.72);
-  border: 1px solid rgba(190, 218, 255, 0.12);
-  backdrop-filter: blur(10px);
+  padding: max(4px, env(safe-area-inset-top)) 12px 5px;
+  background: rgba(8, 12, 20, 0.88);
+  border-bottom: 1px solid rgba(190, 218, 255, 0.14);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  z-index: 10;
+  flex-shrink: 0;
+}
+
+.score-stand-bar[hidden] {
+  display: none;
 }
 
 .score-stand-left,
@@ -749,15 +802,14 @@ body.view-is-stage.is-pure-stage .workspace-main {
 .score-stand-pages {
   flex: 1 1 auto;
   min-height: 0;
+  width: 100%;
   display: flex;
   align-items: flex-start;
   justify-content: center;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
-  border-radius: 12px;
-  background: rgba(9, 13, 20, 0.68);
-  border: 1px solid rgba(190, 218, 255, 0.1);
-  padding: 6px;
+  background: #0b0e14;
+  padding: 4px;
 }
 
 .score-empty-hint {
