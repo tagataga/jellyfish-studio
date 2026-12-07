@@ -168,7 +168,7 @@ function syncDockCssHeight() {
   document.documentElement.style.setProperty("--dock-total-h", `${Math.round(h)}px`);
 }
 
-const APP_BUILD_TAG = "v21";
+const APP_BUILD_TAG = "v22";
 
 async function hardRefreshApp() {
   const btn = document.getElementById("hard-refresh-btn");

@@ -2358,6 +2358,7 @@ body.view-is-stage.is-pure-stage .workspace-main {
   border: none;
   padding: 0;
   cursor: pointer;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -2370,6 +2371,35 @@ body.view-is-stage.is-pure-stage .workspace-main {
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
   transition: background 75ms var(--ease), transform 75ms var(--ease), box-shadow 90ms var(--ease);
+}
+
+/* 琴键力度位置高光光束：随触键力度/MIDI 力度精准浮现在琴键对应纵向高度 */
+.piano-key::after {
+  content: "";
+  position: absolute;
+  left: 7%;
+  right: 7%;
+  top: var(--vel-y, 55%);
+  height: calc(3px + var(--vel, 0.6) * 2.5px);
+  transform: translateY(-50%) scaleX(0.65);
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--vel-bar-color, #ffffff) 22%,
+    #ffffff 50%,
+    var(--vel-bar-color, #ffffff) 78%,
+    transparent 100%
+  );
+  box-shadow: 0 0 10px var(--vel-glow, rgba(255, 255, 255, 0.85)), 0 0 4px #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms var(--ease), transform 90ms var(--ease);
+}
+
+.piano-key.is-active::after {
+  opacity: 0.96;
+  transform: translateY(-50%) scaleX(1);
 }
 
 .piano-key--white {

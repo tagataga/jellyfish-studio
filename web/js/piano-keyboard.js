@@ -695,8 +695,23 @@ export class PianoKeyboardView {
     this.midi.on("noteon", ({ midi, velocity }) => {
       const el = this.keyEls.get(midi);
       if (!el) return;
+      const v = Math.max(0.16, Math.min(1, velocity));
+      // 将力度（pp 0.16 .. ff 0.98）映射到琴键纵向光条位置（14% 顶部轻奏 -> 88% 外沿强奏）
+      const norm = Math.max(0, Math.min(1, (v - 0.16) / 0.82));
+      const yPct = (14 + norm * 74).toFixed(1);
+      const barColor = v < 0.44 ? "#a8e6ff" : v > 0.78 ? "#ffe394" : "#ffffff";
+      const glowColor =
+        v < 0.44
+          ? "rgba(123, 207, 255, 0.9)"
+          : v > 0.78
+            ? "rgba(255, 205, 96, 0.95)"
+            : "rgba(255, 250, 238, 0.88)";
+
       el.classList.add("is-active");
-      el.style.setProperty("--vel", String(Math.max(0.25, Math.min(1, velocity)).toFixed(2)));
+      el.style.setProperty("--vel", v.toFixed(2));
+      el.style.setProperty("--vel-y", `${yPct}%`);
+      el.style.setProperty("--vel-bar-color", barColor);
+      el.style.setProperty("--vel-glow", glowColor);
     });
 
     this.midi.on("noteoff", ({ midi }) => {
