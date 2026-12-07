@@ -520,10 +520,11 @@ export class StageModule {
       { passive: false }
     );
 
-    // 触控手势：双指捏合自由缩放 + 单指左右滑动翻 2 页（放大滚动时仅在左右尽头边缘触发，防止误翻）
+    // 触控手势：双指捏合自由缩放 + 单指左右滑动翻 2 页 + 点击 PDF 左右空白翻 2 页
     let pinchStartDist = 0;
     let pinchStartZoom = 1.0;
     let swipeStart = null;
+    let lastGestureAt = 0;
 
     pagesViewport.addEventListener(
       "touchstart",
@@ -544,7 +545,6 @@ export class StageModule {
             t: performance.now(),
             atLeftEdge: pagesViewport.scrollLeft <= 4,
             atRightEdge: maxScrollX <= 4 || pagesViewport.scrollLeft >= maxScrollX - 4,
-            wasPinch: false,
           };
         }
       },
@@ -572,6 +572,7 @@ export class StageModule {
       if (pinchStartDist > 0) {
         pinchStartDist = 0;
         swipeStart = null;
+        lastGestureAt = performance.now();
         this._renderPdfPages();
         return;
       }
@@ -583,13 +584,26 @@ export class StageModule {
         const isHorizontal = Math.abs(dx) >= 58 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 700;
         if (isHorizontal) {
           if (dx < 0 && (this.pdfZoom <= 1.05 || swipeStart.atRightEdge)) {
+            lastGestureAt = performance.now();
             this._turnPageBy(2);
           } else if (dx > 0 && (this.pdfZoom <= 1.05 || swipeStart.atLeftEdge)) {
+            lastGestureAt = performance.now();
             this._turnPageBy(-2);
           }
         }
         swipeStart = null;
       }
+    });
+
+    // 点击 PDF 页面之外的左右空白区：与左右滑动一致翻 2 页
+    pagesViewport.addEventListener("click", (e) => {
+      if (!this.pdfDoc) return;
+      if (performance.now() - lastGestureAt < 320) return;
+      if (e.target.closest?.("canvas, button, select, input")) return;
+      const rect = pagesViewport.getBoundingClientRect();
+      if (!rect.width) return;
+      const isRightHalf = e.clientX >= rect.left + rect.width / 2;
+      this._turnPageBy(isRightHalf ? 2 : -2);
     });
 
     // 乐谱浮条收折/展开（收折后 100% 无遮挡看谱）

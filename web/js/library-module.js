@@ -298,7 +298,7 @@ export class LibraryModule {
       }
     });
 
-    // PDF 翻页与缩放
+    // PDF 翻页与缩放（顶栏按钮翻 1 页；谱面左右滑动与点击左右空白区统一翻 2 页）
     this.root.querySelector("#pdf-prev").addEventListener("click", () => this.turnPage(-1));
     this.root.querySelector("#pdf-next").addEventListener("click", () => this.turnPage(1));
     this.root.querySelector("#pdf-zoom-in").addEventListener("click", () => {
@@ -308,6 +308,55 @@ export class LibraryModule {
     this.root.querySelector("#pdf-zoom-out").addEventListener("click", () => {
       this.scale = Math.max(0.6, +(this.scale - 0.16).toFixed(2));
       this._renderCurrentPage();
+    });
+
+    // 乐谱与同步页：同样支持左右滑动翻 2 页 + 点击 PDF 两侧空白区翻 2 页
+    let libSwipeStart = null;
+    let libLastSwipeAt = 0;
+    scroller.addEventListener(
+      "touchstart",
+      (e) => {
+        if (e.touches.length === 1 && this.pdfDoc) {
+          const t = e.touches[0];
+          const maxX = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+          libSwipeStart = {
+            x: t.clientX,
+            y: t.clientY,
+            t: performance.now(),
+            atLeftEdge: scroller.scrollLeft <= 4,
+            atRightEdge: maxX <= 4 || scroller.scrollLeft >= maxX - 4,
+          };
+        } else {
+          libSwipeStart = null;
+        }
+      },
+      { passive: true }
+    );
+    scroller.addEventListener("touchend", (e) => {
+      if (!libSwipeStart || e.changedTouches.length !== 1 || !this.pdfDoc) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - libSwipeStart.x;
+      const dy = t.clientY - libSwipeStart.y;
+      const dt = performance.now() - libSwipeStart.t;
+      if (Math.abs(dx) >= 58 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 700) {
+        if (dx < 0 && libSwipeStart.atRightEdge) {
+          libLastSwipeAt = performance.now();
+          this.turnPage(2);
+        } else if (dx > 0 && libSwipeStart.atLeftEdge) {
+          libLastSwipeAt = performance.now();
+          this.turnPage(-2);
+        }
+      }
+      libSwipeStart = null;
+    });
+    scroller.addEventListener("click", (e) => {
+      if (!this.pdfDoc) return;
+      if (performance.now() - libLastSwipeAt < 320) return;
+      if (e.target.closest?.("canvas, button, a, input")) return;
+      const rect = scroller.getBoundingClientRect();
+      if (!rect.width) return;
+      const isRightHalf = e.clientX >= rect.left + rect.width / 2;
+      this.turnPage(isRightHalf ? 2 : -2);
     });
 
     // 标记当前页为难点
