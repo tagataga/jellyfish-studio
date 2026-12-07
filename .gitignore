@@ -10,8 +10,9 @@ data/
 *.db-journal
 *.db-wal
 
-# 可选用户自备钢琴采样音频（体积较大，不提交到 Git）
+# 可选本地真实施坦威采样与第三方示范 MIDI（通过 scripts/ 一键下载，不提交到 Git 保持仓库纯净 MIT）
 web/assets/samples/
+web/assets/demos/
 
 # 系统与编辑器杂项
 .DS_Store

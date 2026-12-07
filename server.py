@@ -27,10 +27,7 @@ BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
 SAMPLES_DIR = WEB_DIR / "assets" / "samples"
 
-# 电脑本地只读挂载的乐谱目录（零拷贝直供 iPad / 演奏台打开）
-DEFAULT_MOUNTED_SCORE_DIRS = [
-    Path(r"D:\piano lesson"),
-]
+# 本机只读挂载的乐谱目录（通过环境变量 JELLYFISH_SCORE_DIRS 或页面设置 extra_score_dirs 配置）
 MOUNTED_SCORE_INDEX: dict[str, Path] = {}
 
 CATEGORY_FOLDER_MAP = {
@@ -75,7 +72,13 @@ def clean_score_metadata(raw_filename: str) -> tuple[str, str]:
 def get_mounted_score_dirs(settings: dict[str, Any] | None = None) -> list[Path]:
     dirs: list[Path] = []
     seen: set[str] = set()
-    candidates: list[Path] = list(DEFAULT_MOUNTED_SCORE_DIRS)
+    candidates: list[Path] = []
+    env_dirs = os.environ.get("JELLYFISH_SCORE_DIRS", "").strip()
+    if env_dirs:
+        for seg in re.split(r"[;\n]+", env_dirs):
+            seg = seg.strip()
+            if seg:
+                candidates.append(Path(seg))
     # 若存在常见 iCloud Drive forScore 同步目录也自动探测挂载
     home = Path.home()
     for icloud_sub in ("iCloudDrive\\forScore", "iCloudDrive\\iCloud~com~forscore~forscore"):
@@ -101,7 +104,7 @@ def get_mounted_score_dirs(settings: dict[str, Any] | None = None) -> list[Path]
 
 
 def scan_mounted_scores(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """只读扫描本机挂载目录（如 D:\\piano lesson）下的 PDF 乐谱并建立安全 token 映射。"""
+    """只读扫描用户配置的本机挂载乐谱目录并建立安全 token 映射。"""
     MOUNTED_SCORE_INDEX.clear()
     items: list[dict[str, Any]] = []
     for root in get_mounted_score_dirs(settings):

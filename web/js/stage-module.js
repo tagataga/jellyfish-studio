@@ -236,7 +236,7 @@ export class StageModule {
     }
     if (this.mountedScores.length > 0) {
       parts.push(
-        `<optgroup label="电脑硬盘挂载（D:\\piano lesson）">` +
+        `<optgroup label="本机挂载目录">` +
           this.mountedScores
             .map((m) => `<option value="mount:${m.token}">${m.title}${m.composer ? " · " + m.composer : ""}</option>`)
             .join("") +

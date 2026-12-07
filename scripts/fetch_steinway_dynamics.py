@@ -10,7 +10,9 @@
 from __future__ import annotations
 
 import concurrent.futures
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,9 +22,24 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 SAMPLES_DIR = BASE_DIR / "web" / "assets" / "samples"
-FFMPEG_EXE = Path(
-    r"D:\evo4-ai-engine\.venv\Lib\site-packages\imageio_ffmpeg\binaries\ffmpeg-win-x86_64-v9.0.2.exe"
-)
+
+
+def resolve_ffmpeg() -> str | None:
+    env_bin = os.environ.get("FFMPEG_PATH", "").strip()
+    if env_bin and Path(env_bin).exists():
+        return env_bin
+    in_path = shutil.which("ffmpeg")
+    if in_path:
+        return in_path
+    try:
+        import imageio_ffmpeg  # type: ignore
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
+FFMPEG_EXE = resolve_ffmpeg()
 
 INDEX_URL = "https://theremin.music.uiowa.edu/MISpiano.html"
 BASE_URL = "https://theremin.music.uiowa.edu/"
@@ -117,8 +134,11 @@ def download_and_transcode(dyn: str, note: str, url: str) -> tuple[str, str, int
 
 
 def main() -> int:
-    if not FFMPEG_EXE.exists():
-        print(f"ffmpeg not found: {FFMPEG_EXE}", file=sys.stderr)
+    if not FFMPEG_EXE or not Path(FFMPEG_EXE).exists():
+        print(
+            "ffmpeg not found. Please install ffmpeg in PATH or set FFMPEG_PATH.",
+            file=sys.stderr,
+        )
         return 1
 
     links = fetch_available_links()
