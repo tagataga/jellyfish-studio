@@ -164,10 +164,30 @@ def init_db() -> None:
                 FOREIGN KEY (piece_id) REFERENCES pieces(id) ON DELETE SET NULL
             );
 
+            CREATE TABLE IF NOT EXISTS request_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                piece_uid TEXT NOT NULL,
+                title_orig TEXT NOT NULL,
+                title_zh TEXT NOT NULL DEFAULT '',
+                composer TEXT NOT NULL DEFAULT '',
+                imslp_url TEXT NOT NULL,
+                duration_label TEXT NOT NULL DEFAULT '',
+                era TEXT NOT NULL DEFAULT '',
+                intro TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'requested',
+                note TEXT NOT NULL DEFAULT '',
+                query_text TEXT NOT NULL DEFAULT '',
+                added_piece_id INTEGER,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_practice_logs_date ON practice_logs(practiced_on);
             CREATE INDEX IF NOT EXISTS idx_practice_logs_piece ON practice_logs(piece_id);
             CREATE INDEX IF NOT EXISTS idx_quiz_attempts_prompt ON quiz_attempts(prompt_id);
             CREATE INDEX IF NOT EXISTS idx_quiz_attempts_created ON quiz_attempts(created_at);
+            CREATE INDEX IF NOT EXISTS idx_request_history_uid ON request_history(piece_uid);
+            CREATE INDEX IF NOT EXISTS idx_request_history_status ON request_history(status);
             """
         )
 
@@ -794,4 +814,83 @@ def merge_sync_payload(conn: sqlite3.Connection, payload: dict[str, Any]) -> dic
         },
         "snapshot": export_sync_snapshot(conn),
     }
+
+
+# ---------------- 点歌台历史与防重抽 ----------------
+def list_request_history(conn: sqlite3.Connection, limit: int = 80) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT * FROM request_history ORDER BY updated_at DESC, id DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_excluded_roulette_uids(conn: sqlite3.Connection) -> set[str]:
+    rows = conn.execute(
+        "SELECT DISTINCT piece_uid FROM request_history WHERE status IN ('requested', 'skipped')"
+    ).fetchall()
+    return {str(r["piece_uid"]) for r in rows if r["piece_uid"]}
+
+
+def save_request_history(
+    conn: sqlite3.Connection,
+    piece: dict[str, Any],
+    status: str = "requested",
+    note: str = "",
+    query_text: str = "",
+    added_piece_id: int | None = None,
+) -> dict[str, Any]:
+    uid = str(piece.get("uid") or "").strip()
+    if not uid:
+        uid = f"custom:{piece.get('title_orig', '')}|{piece.get('composer', '')}"
+    if status not in ("requested", "skipped", "saved"):
+        status = "requested"
+    ts = now_iso()
+    existing = conn.execute(
+        "SELECT * FROM request_history WHERE piece_uid = ? ORDER BY id DESC LIMIT 1",
+        (uid,),
+    ).fetchone()
+    if existing:
+        next_note = note if note else existing["note"]
+        next_piece_id = added_piece_id if added_piece_id is not None else existing["added_piece_id"]
+        next_intro = str(piece.get("intro") or "").strip() or existing["intro"]
+        conn.execute(
+            """
+            UPDATE request_history
+            SET status = ?, note = ?, intro = ?, added_piece_id = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (status, next_note, next_intro, next_piece_id, ts, existing["id"]),
+        )
+        row = conn.execute("SELECT * FROM request_history WHERE id = ?", (existing["id"],)).fetchone()
+        return dict(row)
+
+    cur = conn.execute(
+        """
+        INSERT INTO request_history (
+            piece_uid, title_orig, title_zh, composer, imslp_url,
+            duration_label, era, intro, status, note, query_text,
+            added_piece_id, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            uid,
+            str(piece.get("title_orig") or "").strip(),
+            str(piece.get("title_zh") or "").strip(),
+            str(piece.get("composer") or "").strip(),
+            str(piece.get("imslp_url") or "").strip(),
+            str(piece.get("duration_label") or "").strip(),
+            str(piece.get("era") or "").strip(),
+            str(piece.get("intro") or "").strip(),
+            status,
+            note.strip(),
+            query_text.strip(),
+            added_piece_id,
+            ts,
+            ts,
+        ),
+    )
+    row = conn.execute("SELECT * FROM request_history WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
 

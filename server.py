@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import db
+import repertoire_roulette as roulette
 
 BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
@@ -275,6 +276,11 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     self.send_json({"ok": True, "scores": db.list_scores(conn)})
                 return
 
+            if path == "/api/roulette/history":
+                with db.get_conn() as conn:
+                    self.send_json({"ok": True, "items": db.list_request_history(conn)})
+                return
+
             if path == "/api/sync/export":
                 with db.get_conn() as conn:
                     snap = db.export_sync_snapshot(conn)
@@ -505,6 +511,91 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 self.handle_sync_gdrive_snapshot(body)
                 return
 
+            if path == "/api/roulette/draw":
+                body = self.read_json_body()
+                q_text = str(body.get("query", "")).strip()
+                allow_large = bool(body.get("allow_large", False))
+                force_live = bool(body.get("force_imslp_live", False))
+                last_uid = str(body.get("last_uid", "")).strip()
+                with db.get_conn() as conn:
+                    excluded = db.get_excluded_roulette_uids(conn)
+                res = roulette.draw_solo_piano_piece(
+                    query=q_text,
+                    allow_large=allow_large,
+                    force_imslp_live=force_live,
+                    exclude_uids=excluded,
+                    last_uid=last_uid,
+                )
+                self.send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
+                return
+
+            if path == "/api/roulette/mark":
+                body = self.read_json_body()
+                piece = body.get("piece") or {}
+                if not isinstance(piece, dict) or not piece.get("title_orig"):
+                    self.send_error_json("缺少曲目信息")
+                    return
+                status = str(body.get("status", "requested")).strip()
+                note = str(body.get("note", "")).strip()
+                q_text = str(body.get("query", "")).strip()
+                with db.get_conn() as conn:
+                    item = db.save_request_history(conn, piece, status=status, note=note, query_text=q_text)
+                    history = db.list_request_history(conn)
+                self.send_json({"ok": True, "item": item, "history": history})
+                return
+
+            if path == "/api/roulette/collect":
+                body = self.read_json_body()
+                piece = body.get("piece") or {}
+                if not isinstance(piece, dict) or not piece.get("title_orig"):
+                    self.send_error_json("缺少曲目信息")
+                    return
+                title_zh = str(piece.get("title_zh") or "").strip()
+                title_orig = str(piece.get("title_orig") or "").strip()
+                full_title = f"{title_zh} ({title_orig})" if title_zh else title_orig
+                composer = str(piece.get("composer") or "").strip()
+                imslp_url = str(piece.get("imslp_url") or "").strip()
+                intro = str(piece.get("intro") or "").strip()
+                notes_text = f"IMSLP 乐谱：{imslp_url}\n{intro}".strip()
+                ts = db.now_iso()
+                c_uid = f"piece:{full_title}|{composer}"
+                with db.get_conn() as conn:
+                    exist = conn.execute("SELECT id FROM pieces WHERE client_uid = ?", (c_uid,)).fetchone()
+                    if exist:
+                        piece_id = exist["id"]
+                    else:
+                        cur = conn.execute(
+                            """
+                            INSERT INTO pieces (
+                                client_uid, title, composer, category, key_signature, status,
+                                current_bpm, target_bpm, last_measure, notes, created_at, updated_at
+                            ) VALUES (?, ?, ?, 'repertoire', '待定', 'new', 0, 100, '', ?, ?, ?)
+                            """,
+                            (c_uid, full_title, composer, notes_text, ts, ts),
+                        )
+                        piece_id = cur.lastrowid
+                    db.save_request_history(
+                        conn,
+                        piece,
+                        status=str(body.get("status") or "saved"),
+                        note=str(body.get("note") or "已收藏进练琴手账"),
+                        added_piece_id=piece_id,
+                    )
+                    pieces = db.list_pieces(conn)
+                    history = db.list_request_history(conn)
+                self.send_json({"ok": True, "piece_id": piece_id, "pieces": pieces, "history": history})
+                return
+
+            if path == "/api/roulette/enrich":
+                body = self.read_json_body()
+                piece = body.get("piece") or {}
+                if not isinstance(piece, dict) or not piece.get("title_orig"):
+                    self.send_error_json("缺少曲目信息")
+                    return
+                res = roulette.enrich_intro_with_local_qwen4(piece)
+                self.send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.SERVICE_UNAVAILABLE)
+                return
+
             if path == "/api/settings/test-gdrive":
                 body = self.read_json_body()
                 raw_dir = str(body.get("gdrive_sync_dir", "")).strip()
@@ -620,6 +711,14 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         pdf_path.unlink(missing_ok=True)
                     conn.execute("DELETE FROM scores WHERE id = ?", (score_id,))
                     self.send_json({"ok": True, "scores": db.list_scores(conn)})
+                return
+
+            m_req = re.fullmatch(r"/api/roulette/history/(\d+)", path)
+            if m_req:
+                req_id = int(m_req.group(1))
+                with db.get_conn() as conn:
+                    conn.execute("DELETE FROM request_history WHERE id = ?", (req_id,))
+                    self.send_json({"ok": True, "history": db.list_request_history(conn)})
                 return
 
             self.send_error_json("DELETE 接口不存在", HTTPStatus.NOT_FOUND)

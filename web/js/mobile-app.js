@@ -7,6 +7,7 @@
 
 import { PianoAudioEngine, midiToNoteName } from "./audio-engine.js";
 import { KEY_SIGNATURES, renderStaffSvg } from "./staff-svg.js";
+import { RouletteModule } from "./roulette-module.js";
 
 const STORE_KEY = "fp30x_mobile_store_v1";
 const BASE_PATH = window.location.pathname.startsWith("/piano") ? "/piano" : "";
@@ -275,7 +276,31 @@ function switchTab(tab) {
   });
   if (tab === "memory") renderPieceList();
   if (tab === "scores") renderScoreList();
+  if (tab === "roulette") {
+    ensureMobileRoulette();
+    mobileRoulette?.loadHistory();
+  }
   if (tab === "sync") updateSyncIndicators();
+}
+
+let mobileRoulette = null;
+function ensureMobileRoulette() {
+  if (mobileRoulette) return;
+  const el = document.getElementById("m-tab-roulette");
+  if (!el) return;
+  mobileRoulette = new RouletteModule({
+    rootEl: el,
+    apiBase: (store.serverUrl || DEFAULT_SERVER_BASE).replace(/\/+$/, ""),
+    compact: true,
+    onPiecesUpdated: (pieces) => {
+      if (Array.isArray(pieces) && pieces.length) {
+        store.pieces = pieces;
+        saveStore();
+      }
+    },
+    notify: (msg) => toast(msg),
+  });
+  mobileRoulette.mount();
 }
 
 // ---------------- 识谱模块 ----------------

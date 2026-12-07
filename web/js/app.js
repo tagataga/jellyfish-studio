@@ -9,6 +9,7 @@ import { PianoKeyboardView } from "./piano-keyboard.js";
 import { QuizModule } from "./quiz-module.js";
 import { MemoryModule } from "./memory-module.js";
 import { LibraryModule } from "./library-module.js";
+import { RouletteModule } from "./roulette-module.js";
 
 const BASE_PATH = window.location.pathname.startsWith("/piano") ? "/piano" : "";
 const apiUrl = (url) => (url.startsWith("/") ? `${BASE_PATH}${url}` : url);
@@ -70,6 +71,7 @@ let keyboardView = null;
 let quizMod = null;
 let memoryMod = null;
 let libraryMod = null;
+let rouletteMod = null;
 
 function showToast(msg, kind = "normal") {
   const host = document.getElementById("toast-host");
@@ -94,6 +96,10 @@ function switchView(nextView) {
   });
   quizMod?.setActiveView(nextView === "quiz");
   libraryMod?.setActiveView(nextView === "library");
+  if (nextView === "roulette") {
+    rouletteMod?.mount();
+    rouletteMod?.loadHistory();
+  }
   if (nextView === "overview") {
     renderOverview();
   }
@@ -571,6 +577,18 @@ async function bootstrap() {
       if (settings) state.settings = settings;
       if (toast) showToast(toast, toastKind);
     },
+  });
+
+  rouletteMod = new RouletteModule({
+    rootEl: document.getElementById("view-roulette"),
+    apiBase: BASE_PATH,
+    compact: false,
+    onPiecesUpdated: (pieces) => {
+      state.pieces = pieces;
+      memoryMod?.setPieces(pieces);
+      libraryMod?.hydrate({ pieces });
+    },
+    notify: (msg, kind) => showToast(msg, kind || "normal"),
   });
 
   try {

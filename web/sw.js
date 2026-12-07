@@ -2,12 +2,13 @@
  * FP-30X Piano Studio 移动端离线缓存 Service Worker（兼容根路径与 /piano/ 反向代理前缀）
  */
 
-const CACHE_NAME = "fp30x-mobile-v2";
+const CACHE_NAME = "fp30x-mobile-v3";
 const REL_ASSETS = [
   "mobile.html",
   "manifest.webmanifest",
   "css/mobile.css",
   "js/mobile-app.js",
+  "js/roulette-module.js",
   "js/audio-engine.js",
   "js/staff-svg.js",
   "assets/icon-192.png",
