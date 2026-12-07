@@ -81,8 +81,28 @@ body.is-score-theater .stage-canvas {
 }
 
 body.is-score-theater .stage-top-hud,
-body.is-score-theater .stage-bottom-hud {
+body.is-score-theater .stage-right-hud {
   display: none;
+}
+
+/* 单排模式打开乐谱剧场时，让大号 Ped. 踏板垫保持悬浮在乐谱左下角最上层（双排模式已内置踏板会自动隐藏） */
+body.is-score-theater .stage-bottom-hud {
+  position: fixed;
+  left: 12px;
+  bottom: calc(var(--dock-total-h, 240px) + 52px);
+  z-index: 44;
+  pointer-events: none;
+}
+
+body.is-score-theater #stage-sustain-wrap {
+  pointer-events: auto;
+  opacity: 0.88;
+  transition: opacity 150ms var(--ease);
+}
+
+body.is-score-theater #stage-sustain-wrap:has(.is-down),
+body.is-score-theater #stage-sustain-wrap:hover {
+  opacity: 1;
 }
 
 /* 乐谱剧场模式下让琴键上方 100% 空间归 PDF 乐谱，键盘工具栏自动精简 */
