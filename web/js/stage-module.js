@@ -604,9 +604,21 @@ export class StageModule {
       }, 60);
     });
 
+    // 在演奏台区域拦截 Safari 多指手势（放行 PDF 谱架内的自由双指缩放）
+    const stageCanvas = this.root.querySelector("#stage-canvas");
+    const blockStageGesture = (e) => {
+      if (e.target.closest?.("#stage-score-pages")) return;
+      e.preventDefault();
+    };
+    stageCanvas.addEventListener("gesturestart", blockStageGesture, { passive: false });
+    stageCanvas.addEventListener("gesturechange", blockStageGesture, { passive: false });
+    stageCanvas.addEventListener("gestureend", blockStageGesture, { passive: false });
+
     // 悬浮花体 Ped. 延音踏板
     const sustainBtn = this.root.querySelector("#stage-sustain-btn");
     const sustainLock = this.root.querySelector("#stage-sustain-lock");
+    sustainBtn.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+    sustainBtn.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
     const syncSustain = () => {
       const active = this.sustainLocked || this.sustainMomentary;
       this.audio.setSustain(active);

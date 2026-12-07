@@ -351,14 +351,11 @@ export class PianoKeyboardView {
         this.onSustainChange?.({ down, locked: this.sustainLocked });
       };
 
+      pedBtn.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+      pedBtn.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
       pedBtn.addEventListener("pointerdown", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        try {
-          pedBtn.setPointerCapture(e.pointerId);
-        } catch {
-          // ignore
-        }
         this.sustainMomentary = true;
         emitSustain();
       });
@@ -370,6 +367,12 @@ export class PianoKeyboardView {
       };
       pedBtn.addEventListener("pointerup", stopPed);
       pedBtn.addEventListener("pointercancel", stopPed);
+      window.addEventListener("pointerup", () => {
+        if (this.sustainMomentary) {
+          this.sustainMomentary = false;
+          emitSustain();
+        }
+      });
       pedLock.addEventListener("pointerdown", (e) => e.stopPropagation());
       pedLock.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -385,9 +388,21 @@ export class PianoKeyboardView {
       root.appendChild(singleTrack);
     }
 
-    root.addEventListener("pointerdown", (e) => this._handlePointerDown(e));
-    root.addEventListener("pointermove", (e) => this._handlePointerMove(e));
+    // 彻底封死 iPadOS Safari 多指缩放、三指编辑工具栏、双击放大与长按选区
+    const blockIosGestures = (e) => {
+      if (e.target.closest?.(".dual-ped-lock")) return;
+      e.preventDefault();
+    };
+    root.addEventListener("touchstart", blockIosGestures, { passive: false });
+    root.addEventListener("touchmove", blockIosGestures, { passive: false });
+    root.addEventListener("gesturestart", blockIosGestures, { passive: false });
+    root.addEventListener("gesturechange", blockIosGestures, { passive: false });
+    root.addEventListener("gestureend", blockIosGestures, { passive: false });
+    root.addEventListener("selectstart", blockIosGestures);
+    root.addEventListener("dblclick", blockIosGestures);
     root.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    root.addEventListener("pointerdown", (e) => this._handlePointerDown(e));
 
     this.trackEl = root;
     this.container.appendChild(root);
@@ -433,11 +448,6 @@ export class PianoKeyboardView {
     const hit = this._extractKeyFromPoint(e.clientX, e.clientY);
     if (!hit) return;
     e.preventDefault();
-    try {
-      this.trackEl.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
     const vel = this._calcVelocity(hit.el, e.clientY);
     this.activePointers.set(e.pointerId, hit);
     this._pressNote(hit.midi, vel);
@@ -463,6 +473,7 @@ export class PianoKeyboardView {
   }
 
   _bindGlobalPointerLifecycle() {
+    window.addEventListener("pointermove", (e) => this._handlePointerMove(e), { passive: false });
     const end = (e) => this._handlePointerEnd(e.pointerId);
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
