@@ -527,13 +527,13 @@ export class PianoAudioEngine {
     const hasMF = this.sampleLayerBanks.mf.length > 0;
     const hasFF = this.sampleLayerBanks.ff.length > 0;
 
-    // 真实三层施坦威等功率交叉淡变（pp <= 0.36 | 0.36..0.54 淡变 | mf 0.54..0.72 | 0.72..0.88 淡变 | ff >= 0.88）
+    // 真实三层施坦威等功率交叉淡变（按实测 RMS 精确校准：pp=0.0063 / mf=0.0596 / ff=0.0483）
     if (hasPP && hasMF && hasFF) {
-      if (vel <= 0.36) return [{ layer: "pp", weight: 1.0, cal: 1.55 }];
+      if (vel <= 0.36) return [{ layer: "pp", weight: 1.0, cal: 12.5 }];
       if (vel < 0.54) {
         const t = (vel - 0.36) / 0.18;
         return [
-          { layer: "pp", weight: Math.cos(t * Math.PI * 0.5), cal: 1.55 },
+          { layer: "pp", weight: Math.cos(t * Math.PI * 0.5), cal: 12.5 },
           { layer: "mf", weight: Math.sin(t * Math.PI * 0.5), cal: 2.35 },
         ];
       }
@@ -542,15 +542,15 @@ export class PianoAudioEngine {
         const t = (vel - 0.72) / 0.16;
         return [
           { layer: "mf", weight: Math.cos(t * Math.PI * 0.5), cal: 2.35 },
-          { layer: "ff", weight: Math.sin(t * Math.PI * 0.5), cal: 1.45 },
+          { layer: "ff", weight: Math.sin(t * Math.PI * 0.5), cal: 3.45 },
         ];
       }
-      return [{ layer: "ff", weight: 1.0, cal: 1.45 }];
+      return [{ layer: "ff", weight: 1.0, cal: 3.45 }];
     }
 
     if (hasMF) return [{ layer: "mf", weight: 1.0, cal: 2.45 }];
-    if (hasPP) return [{ layer: "pp", weight: 1.0, cal: 1.8 }];
-    return [{ layer: "ff", weight: 1.0, cal: 1.4 }];
+    if (hasPP) return [{ layer: "pp", weight: 1.0, cal: 12.5 }];
+    return [{ layer: "ff", weight: 1.0, cal: 3.45 }];
   }
 
   _triggerSampleVoice(midi, vel, now) {
