@@ -76,10 +76,32 @@
   </main>
   <script>
     const CAT = { czerny849: "车尔尼 849", classical_mini: "古典小曲", annotated: "已标注" };
-    fetch("/api/scores")
-      .then((r) => r.json())
-      .then((data) => {
-        const list = document.getElementById("ipad-list");
+    const BASE = window.location.pathname.startsWith("/piano") ? "/piano" : "";
+    async function loadIpadScores() {
+      const list = document.getElementById("ipad-list");
+      try {
+        const res = await fetch(`${BASE}/api/scores`, { credentials: "include" });
+        if (res.status === 401) {
+          const pin = window.prompt("请输入家庭网关（Qwen4）远程访问口令（PIN）：");
+          if (!pin) {
+            list.innerHTML = '<p class="empty">需要输入口令后才能访问乐谱库。</p>';
+            return;
+          }
+          const loginRes = await fetch("/api/auth/login", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pin: pin.trim() }),
+          });
+          const loginData = await loginRes.json();
+          if (loginData.ok) {
+            loadIpadScores();
+          } else {
+            list.innerHTML = '<p class="empty">口令错误，请刷新重试。</p>';
+          }
+          return;
+        }
+        const data = await res.json();
         const scores = data.scores || [];
         if (scores.length === 0) {
           list.innerHTML = '<p class="empty">电脑端谱库还没有导入 PDF，先在电脑端「乐谱与同步」导入即可在此出现。</p>';
@@ -98,17 +120,18 @@
                   ${bms ? `<div class="bm-list">难点标记：${bms}</div>` : ""}
                 </div>
                 <div class="actions">
-                  <a class="btn btn-primary" href="/api/scores/${s.id}/file" target="_blank" rel="noopener">在线看谱</a>
-                  <a class="btn btn-subtle" href="/api/scores/${s.id}/file?download=1">下载 PDF</a>
+                  <a class="btn btn-primary" href="${BASE}/api/scores/${s.id}/file" target="_blank" rel="noopener">在线看谱</a>
+                  <a class="btn btn-subtle" href="${BASE}/api/scores/${s.id}/file?download=1">下载 PDF</a>
                 </div>
               </article>
             `;
           })
           .join("");
-      })
-      .catch(() => {
-        document.getElementById("ipad-list").innerHTML = '<p class="empty">无法连接到电脑端服务，请确认在同一局域网下。</p>';
-      });
+      } catch {
+        list.innerHTML = '<p class="empty">无法连接到电脑端服务，请确认在同一局域网或 Tailscale 已连接。</p>';
+      }
+    }
+    loadIpadScores();
   </script>
 </body>
 </html>

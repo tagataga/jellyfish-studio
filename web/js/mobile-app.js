@@ -9,6 +9,8 @@ import { PianoAudioEngine, midiToNoteName } from "./audio-engine.js";
 import { KEY_SIGNATURES, renderStaffSvg } from "./staff-svg.js";
 
 const STORE_KEY = "fp30x_mobile_store_v1";
+const BASE_PATH = window.location.pathname.startsWith("/piano") ? "/piano" : "";
+const DEFAULT_SERVER_BASE = `${window.location.origin}${BASE_PATH}`;
 
 const LETTER_SEMITONE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const BLACK_SET = new Set([1, 3, 6, 8, 10]);
@@ -133,7 +135,7 @@ function loadStore() {
     if (raw) {
       const parsed = JSON.parse(raw);
       return {
-        serverUrl: parsed.serverUrl || window.location.origin,
+        serverUrl: parsed.serverUrl || DEFAULT_SERVER_BASE,
         lastSyncAt: parsed.lastSyncAt || "",
         pieces: Array.isArray(parsed.pieces) && parsed.pieces.length ? parsed.pieces : FALLBACK_PIECES,
         practiceLogs: Array.isArray(parsed.practiceLogs) ? parsed.practiceLogs : [],
@@ -148,7 +150,7 @@ function loadStore() {
     // ignore corrupt storage
   }
   return {
-    serverUrl: window.location.origin,
+    serverUrl: DEFAULT_SERVER_BASE,
     lastSyncAt: "",
     pieces: FALLBACK_PIECES,
     practiceLogs: [],
@@ -812,7 +814,7 @@ function applySnapshotLocally(snapshot, clearPending = true) {
 }
 
 async function syncWithLanServer(silent = false) {
-  const inputUrl = document.getElementById("m-server-url").value.trim() || store.serverUrl || window.location.origin;
+  const inputUrl = document.getElementById("m-server-url").value.trim() || store.serverUrl || DEFAULT_SERVER_BASE;
   const base = inputUrl.replace(/\/$/, "");
   store.serverUrl = base;
 
@@ -826,9 +828,14 @@ async function syncWithLanServer(silent = false) {
   try {
     const res = await fetch(`${base}/api/sync/merge`, {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+    if (res.status === 401) {
+      openPinDialog(base, silent);
+      return;
+    }
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || "服务端返回错误");
     applySnapshotLocally(data.snapshot, true);
@@ -840,6 +847,43 @@ async function syncWithLanServer(silent = false) {
     if (!silent) {
       toast(`未连上电脑服务（${err.message}），数据安全留在手机本地`, "error");
     }
+  }
+}
+
+function openPinDialog(serverBase, silent) {
+  const dialog = document.getElementById("m-pin-dialog");
+  if (!dialog || dialog.open) return;
+  const form = document.getElementById("m-pin-form");
+  const origin = new URL(serverBase, window.location.href).origin;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const pin = String(new FormData(form).get("pin") || "").trim();
+    if (!pin) return;
+    try {
+      const res = await fetch(`${origin}/api/auth/login`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        form.reset();
+        dialog.close();
+        toast("口令已通过，正在同步数据...");
+        syncWithLanServer(false);
+      } else {
+        toast(data.message || "口令错误，请重试", "error");
+      }
+    } catch (err) {
+      toast(`验证失败：${err.message}`, "error");
+    }
+  };
+  if (!silent) {
+    dialog.showModal();
+  } else {
+    // 首次远程访问若未登录，也温和弹出一次口令框方便立刻同步
+    dialog.showModal();
   }
 }
 
@@ -1026,6 +1070,9 @@ function initEvents() {
     toast("已新增曲目到本地手账");
   });
 
+  const pinDialog = document.getElementById("m-pin-dialog");
+  pinDialog?.querySelector("[data-close]")?.addEventListener("click", () => pinDialog.close());
+
   // 同步按钮
   document.getElementById("m-lan-sync-btn").addEventListener("click", () => syncWithLanServer(false));
   document.getElementById("m-export-snap-btn").addEventListener("click", exportSnapshotFile);
@@ -1052,9 +1099,9 @@ function initEvents() {
   });
 }
 
-// 注册 Service Worker（离线缓存）
+// 注册 Service Worker（兼容根路径与 /piano/ 前缀）
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js").catch(() => {});
+  navigator.serviceWorker.register(`${BASE_PATH}/sw.js`).catch(() => {});
 }
 
 initEvents();

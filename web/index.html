@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark" />
   <title>FP-30X Piano Studio · 古典练琴与识谱工作室</title>
-  <link rel="stylesheet" href="/css/studio.css" />
+  <link rel="stylesheet" href="css/studio.css" />
 </head>
 <body>
   <header class="topbar">
@@ -153,7 +153,7 @@
       <div class="dialog-actions">
         <button type="button" class="btn btn-subtle" id="desktop-import-snap-btn">导入手机快照 JSON</button>
         <input type="file" id="desktop-import-snap-file" accept=".json,application/json" hidden />
-        <a class="btn btn-subtle" href="/api/sync/export" download="fp30x-sync.json">导出快照</a>
+        <a class="btn btn-subtle" id="desktop-export-snap-link" href="api/sync/export" download="fp30x-sync.json">导出快照</a>
         <button type="button" class="btn btn-primary" id="desktop-gdrive-snap-btn">同步 Drive 快照</button>
       </div>
     </div>
@@ -161,8 +161,8 @@
 
   <div class="toast-host" id="toast-host" aria-live="polite"></div>
 
-  <script src="/vendor/pdfjs/pdf.min.js"></script>
-  <script src="/vendor/qrcode.min.js"></script>
-  <script type="module" src="/js/app.js"></script>
+  <script src="vendor/pdfjs/pdf.min.js"></script>
+  <script src="vendor/qrcode.min.js"></script>
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>

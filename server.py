@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import socket
+import subprocess
 import sys
 import uuid
 from http import HTTPStatus
@@ -55,6 +56,32 @@ def detect_lan_ip() -> str:
     except OSError:
         pass
     return "127.0.0.1"
+
+
+def detect_tailscale_ip() -> str:
+    ts_exe = Path(r"C:\Program Files\Tailscale\tailscale.exe")
+    if ts_exe.exists():
+        try:
+            out = subprocess.check_output(
+                [str(ts_exe), "ip", "-4"],
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+                text=True,
+            ).strip()
+            first = out.splitlines()[0].strip() if out else ""
+            if first.startswith("100."):
+                return first
+        except Exception:
+            pass
+    return ""
+
+
+def is_qwen4_gateway_alive() -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", 8088), timeout=0.6):
+            return True
+    except OSError:
+        return False
 
 
 def detect_gdrive_candidates() -> list[str]:
@@ -800,13 +827,23 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
     def get_network_payload(self) -> dict[str, Any]:
         lan_ip = detect_lan_ip()
+        ts_ip = detect_tailscale_ip()
+        gw_on = is_qwen4_gateway_alive()
         port = self.server.server_address[1]
+        lan_mobile = f"http://{lan_ip}:8088/piano/mobile.html" if gw_on else f"http://{lan_ip}:{port}/mobile.html"
+        lan_ipad = f"http://{lan_ip}:8088/piano/ipad.html" if gw_on else f"http://{lan_ip}:{port}/ipad.html"
+        remote_mobile = f"http://{ts_ip}:8088/piano/mobile.html" if (gw_on and ts_ip) else ""
+        remote_ipad = f"http://{ts_ip}:8088/piano/ipad.html" if (gw_on and ts_ip) else ""
         return {
             "lan_ip": lan_ip,
+            "tailscale_ip": ts_ip,
+            "qwen4_gateway_active": gw_on,
             "port": port,
             "studio_url": f"http://127.0.0.1:{port}",
-            "ipad_url": f"http://{lan_ip}:{port}/ipad.html",
-            "mobile_url": f"http://{lan_ip}:{port}/mobile.html",
+            "ipad_url": remote_ipad or lan_ipad,
+            "mobile_url": remote_mobile or lan_mobile,
+            "lan_mobile_url": lan_mobile,
+            "remote_mobile_url": remote_mobile,
         }
 
     # ---------------- Static Files ----------------

@@ -10,37 +10,43 @@ import { QuizModule } from "./quiz-module.js";
 import { MemoryModule } from "./memory-module.js";
 import { LibraryModule } from "./library-module.js";
 
+const BASE_PATH = window.location.pathname.startsWith("/piano") ? "/piano" : "";
+const apiUrl = (url) => (url.startsWith("/") ? `${BASE_PATH}${url}` : url);
+
 const api = {
   async get(url) {
-    const res = await fetch(url, { cache: "no-store" });
+    const res = await fetch(apiUrl(url), { cache: "no-store", credentials: "include" });
     return res.json();
   },
   async post(url, body) {
-    const res = await fetch(url, {
+    const res = await fetch(apiUrl(url), {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body || {}),
     });
     return res.json();
   },
   async put(url, body) {
-    const res = await fetch(url, {
+    const res = await fetch(apiUrl(url), {
       method: "PUT",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body || {}),
     });
     return res.json();
   },
   async patch(url, body) {
-    const res = await fetch(url, {
+    const res = await fetch(apiUrl(url), {
       method: "PATCH",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body || {}),
     });
     return res.json();
   },
   async del(url) {
-    const res = await fetch(url, { method: "DELETE" });
+    const res = await fetch(apiUrl(url), { method: "DELETE", credentials: "include" });
     return res.json();
   },
 };
@@ -455,9 +461,14 @@ function setupMobileSyncDialog() {
   };
 
   openBtn.addEventListener("click", () => {
-    const url = state.network.mobile_url || `${window.location.origin}/mobile.html`;
+    const url =
+      state.network.remote_mobile_url ||
+      state.network.mobile_url ||
+      `${window.location.origin}${BASE_PATH}/mobile.html`;
     qrLink.href = url;
     qrLink.textContent = url;
+    const exportLink = document.getElementById("desktop-export-snap-link");
+    if (exportLink) exportLink.href = apiUrl("/api/sync/export");
     if (window.qrcode) {
       const qr = window.qrcode(0, "M");
       qr.addData(url);

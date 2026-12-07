@@ -6,10 +6,10 @@
   <meta name="color-scheme" content="dark" />
   <meta name="theme-color" content="#0f1012" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="icon" type="image/png" href="/assets/icon-192.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="assets/icon-192.png" />
   <title>FP-30X 练琴 · 移动伴侣</title>
-  <link rel="stylesheet" href="/css/mobile.css" />
+  <link rel="stylesheet" href="css/mobile.css" />
 </head>
 <body>
   <header class="m-topbar">
@@ -234,8 +234,24 @@
     </form>
   </dialog>
 
+  <!-- 远程访问口令解锁弹窗（复用 Qwen4 8088 网关 30 天 Cookie 鉴权） -->
+  <dialog class="m-dialog" id="m-pin-dialog">
+    <form method="dialog" class="m-dialog-inner" id="m-pin-form">
+      <div class="m-dialog-head">
+        <h3>输入远程访问口令</h3>
+        <button type="button" class="m-close" data-close>×</button>
+      </div>
+      <p class="m-sub">当前通过家庭网关（8088）安全信道连接，请输入你的 Qwen4 远程口令（PIN），验证一次后 30 天免重复输入。</p>
+      <label class="m-field">
+        <span>访问口令（PIN）</span>
+        <input name="pin" type="password" inputmode="numeric" class="m-input" required placeholder="输入口令" />
+      </label>
+      <button type="submit" class="m-btn-primary m-btn-full">解锁并立即同步</button>
+    </form>
+  </dialog>
+
   <div class="m-toast-host" id="m-toast-host" aria-live="polite"></div>
 
-  <script type="module" src="/js/mobile-app.js"></script>
+  <script type="module" src="js/mobile-app.js"></script>
 </body>
 </html>

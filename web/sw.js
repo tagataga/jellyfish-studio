@@ -1,23 +1,24 @@
 /**
- * FP-30X Piano Studio 移动端离线缓存 Service Worker
- * 缓存移动版核心界面、五线谱 SVG 渲染器与钢琴音频引擎，保证地铁/外出断网照常刷题与记手账。
+ * FP-30X Piano Studio 移动端离线缓存 Service Worker（兼容根路径与 /piano/ 反向代理前缀）
  */
 
-const CACHE_NAME = "fp30x-mobile-v1";
-const PRECACHE_URLS = [
-  "/mobile.html",
-  "/manifest.webmanifest",
-  "/css/mobile.css",
-  "/js/mobile-app.js",
-  "/js/audio-engine.js",
-  "/js/staff-svg.js",
-  "/assets/icon-192.png",
-  "/assets/icon-512.png",
+const CACHE_NAME = "fp30x-mobile-v2";
+const REL_ASSETS = [
+  "mobile.html",
+  "manifest.webmanifest",
+  "css/mobile.css",
+  "js/mobile-app.js",
+  "js/audio-engine.js",
+  "js/staff-svg.js",
+  "assets/icon-192.png",
+  "assets/icon-512.png",
 ];
 
 self.addEventListener("install", (event) => {
+  const scopeUrl = self.registration.scope;
+  const urls = REL_ASSETS.map((p) => new URL(p, scopeUrl).toString());
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).catch(() => {})
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(urls)).catch(() => {})
   );
   self.skipWaiting();
 });
@@ -33,7 +34,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== "GET" || url.pathname.startsWith("/api/")) {
+  if (event.request.method !== "GET" || url.pathname.includes("/api/")) {
     return;
   }
   event.respondWith(

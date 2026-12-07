@@ -5,6 +5,9 @@
  * - 支持难点页码书签标记、分类归档一键推送 Google Drive 与离线二维码生成
  */
 
+const BASE_PATH = window.location.pathname.startsWith("/piano") ? "/piano" : "";
+const withBase = (p) => `${BASE_PATH}${p.startsWith("/") ? p : "/" + p}`;
+
 const SCORE_CAT_LABEL = {
   czerny849: "车尔尼 849",
   classical_mini: "古典小曲",
@@ -39,7 +42,7 @@ export class LibraryModule {
     this.lastPedalDownAt = 0;
 
     if (window.pdfjsLib) {
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.min.js";
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = withBase("/vendor/pdfjs/pdf.worker.min.js");
     }
 
     this._renderShell();
@@ -401,8 +404,9 @@ export class LibraryModule {
   }
 
   async _uploadPdfFile(file, meta) {
-    const res = await fetch("/api/scores/upload", {
+    const res = await fetch(withBase("/api/scores/upload"), {
       method: "POST",
+      credentials: "include",
       headers: {
         "Content-Type": "application/pdf",
         "X-Score-Filename": encodeURIComponent(file.name),
@@ -514,8 +518,8 @@ export class LibraryModule {
     }
 
     try {
-      const url = `/api/scores/${score.id}/file`;
-      const loadingTask = window.pdfjsLib.getDocument(url);
+      const url = withBase(`/api/scores/${score.id}/file`);
+      const loadingTask = window.pdfjsLib.getDocument({ url, withCredentials: true });
       this.pdfDoc = await loadingTask.promise;
       this.totalPages = this.pdfDoc.numPages;
       this.currentPage = Math.max(1, Math.min(this.totalPages, score.last_page || 1));
