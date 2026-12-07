@@ -315,14 +315,15 @@ function setupDockControls() {
 
   profileSelect.addEventListener("change", async () => {
     const val = profileSelect.value;
-    if (val === "custom_samples" && !audio.samplesLoaded) {
+    if ((val === "steinway_grand" || val === "custom_samples") && !audio.samplesLoaded) {
       if (state.localSamples.length === 0) {
-        showToast("尚未在 web/assets/samples/ 放入采样音频，已保持合成音色", "error");
+        showToast("尚未在 web/assets/samples/ 找到施坦威采样音频，已保持合成音色", "error");
         profileSelect.value = audio.profile;
         return;
       }
+      showToast("正在加载施坦威 88 键实录音源...");
       const n = await audio.loadLocalSamples(state.localSamples);
-      showToast(`已加载 ${n} 个本地真实采样音频`);
+      showToast(`🎹 施坦威三角琴音源就绪（${n} 键实录）`);
     }
     audio.setProfile(val);
     api.put("/api/settings", { audio_profile: val }).catch(() => {});
@@ -605,9 +606,40 @@ async function bootstrap() {
       state.localSamples = data.local_samples || [];
 
       const profileSel = document.getElementById("dock-audio-profile");
-      if (state.settings.audio_profile && profileSel) {
-        profileSel.value = state.settings.audio_profile;
-        audio.setProfile(state.settings.audio_profile);
+      const hasSamples = state.localSamples.length > 0;
+      let targetProfile = state.settings.audio_profile || (hasSamples ? "steinway_grand" : "grand_warm");
+      // 若本地已就位施坦威 88 键实录包，将旧默认值自动升级为施坦威（仍可随时手动切回）
+      if (hasSamples && (targetProfile === "grand_warm" || targetProfile === "custom_samples")) {
+        targetProfile = "steinway_grand";
+      }
+      if (!hasSamples && targetProfile === "steinway_grand") {
+        targetProfile = "grand_warm";
+      }
+      if (profileSel) {
+        profileSel.value = targetProfile;
+      }
+      audio.setProfile(targetProfile);
+
+      // 首次用户交互解锁 iPad/iOS AudioContext
+      const unlockOnce = () => {
+        audio.unlock();
+        window.removeEventListener("pointerdown", unlockOnce, true);
+        window.removeEventListener("keydown", unlockOnce, true);
+      };
+      window.addEventListener("pointerdown", unlockOnce, true);
+      window.addEventListener("keydown", unlockOnce, true);
+
+      if (hasSamples) {
+        const normalizedSamples = state.localSamples.map((s) => ({
+          ...s,
+          url: s.url.startsWith("/") ? apiUrl(s.url) : s.url,
+        }));
+        state.localSamples = normalizedSamples;
+        audio.loadLocalSamples(normalizedSamples).then((n) => {
+          if (n > 0 && targetProfile === "steinway_grand") {
+            showToast(`🎹 施坦威三角琴音源就绪（${n} 键实录）`);
+          }
+        });
       }
 
       quizMod.updateStats(state.quizStats);

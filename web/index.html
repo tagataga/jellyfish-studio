@@ -4,6 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#0f1012" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="FP-30X 练琴" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=2" />
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=2" />
   <title>FP-30X Piano Studio · 古典练琴与识谱工作室</title>
   <link rel="stylesheet" href="css/studio.css" />
 </head>
@@ -49,10 +56,10 @@
         <label class="dock-select-wrap">
           <span>音色</span>
           <select id="dock-audio-profile" class="field-input field-input--xs">
-            <option value="grand_warm">温润三角琴</option>
-            <option value="upright_intimate">柔和立式琴房</option>
-            <option value="bright_concert">明亮音乐厅</option>
-            <option value="custom_samples">本地采样包</option>
+            <option value="steinway_grand">施坦威三角琴（88键实录）</option>
+            <option value="grand_warm">温润三角琴（合成）</option>
+            <option value="upright_intimate">柔和立式琴房（合成）</option>
+            <option value="bright_concert">明亮音乐厅（合成）</option>
           </select>
         </label>
 
@@ -120,7 +127,7 @@
       </div>
 
       <div class="dialog-note">
-        <strong>本地真实钢琴采样扩展口：</strong>如需替换合成音色，可将 MP3/OGG 采样文件（按音名如 <code>C3.mp3</code>、<code>F#4.mp3</code> 命名）放入 <code>web/assets/samples/</code>，再在底部音色下拉中选择「本地采样包」即可热插拔。
+        <strong>施坦威真实采样音源：</strong>当前已内置 University of Iowa 施坦威（Steinway）88 键实录采样包（位于 <code>web/assets/samples/</code>），在底部音色栏默认启用，iPad/手机加载一次后可永久离线发声。
       </div>
 
       <div class="dialog-actions">

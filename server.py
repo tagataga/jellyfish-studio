@@ -118,7 +118,7 @@ def scan_local_samples() -> list[dict[str, str]]:
                 {
                     "name": p.stem,
                     "filename": p.name,
-                    "url": f"/assets/samples/{quote(p.name)}",
+                    "url": f"assets/samples/{quote(p.name)}",
                 }
             )
     return found
@@ -974,6 +974,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             ctype = "application/manifest+json; charset=utf-8"
         elif target.suffix == ".png":
             ctype = "image/png"
+        elif target.suffix == ".mp3":
+            ctype = "audio/mpeg"
+        elif target.suffix == ".ogg":
+            ctype = "audio/ogg"
         elif not ctype:
             ctype = "application/octet-stream"
 
@@ -981,7 +985,9 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(content)))
-        if "/vendor/" in req_path:
+        if "/assets/samples/" in req_path:
+            self.send_header("Cache-Control", "public, max-age=604800, immutable")
+        elif "/vendor/" in req_path:
             self.send_header("Cache-Control", "public, max-age=86400")
         else:
             self.send_header("Cache-Control", "no-cache")

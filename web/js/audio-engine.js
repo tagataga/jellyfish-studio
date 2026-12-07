@@ -28,8 +28,17 @@ export function noteNameToMidi(name) {
 }
 
 const PROFILES = {
+  steinway_grand: {
+    label: "施坦威三角琴（88键实录）",
+    brightness: 1.0,
+    detuneCents: 0,
+    hammerGain: 0,
+    reverbWet: 0.14,
+    decayScale: 1.0,
+    isSampled: true,
+  },
   grand_warm: {
-    label: "温润三角琴",
+    label: "温润三角琴（合成）",
     brightness: 1.0,
     detuneCents: 2.2,
     hammerGain: 0.16,
@@ -37,7 +46,7 @@ const PROFILES = {
     decayScale: 1.05,
   },
   upright_intimate: {
-    label: "柔和立式琴房",
+    label: "柔和立式琴房（合成）",
     brightness: 0.72,
     detuneCents: 3.4,
     hammerGain: 0.12,
@@ -45,7 +54,7 @@ const PROFILES = {
     decayScale: 0.85,
   },
   bright_concert: {
-    label: "明亮音乐厅",
+    label: "明亮音乐厅（合成）",
     brightness: 1.38,
     detuneCents: 1.6,
     hammerGain: 0.22,
@@ -53,12 +62,13 @@ const PROFILES = {
     decayScale: 1.15,
   },
   custom_samples: {
-    label: "本地采样包",
+    label: "施坦威三角琴（88键实录）",
     brightness: 1.0,
     detuneCents: 0,
     hammerGain: 0,
-    reverbWet: 0.16,
+    reverbWet: 0.14,
     decayScale: 1.0,
+    isSampled: true,
   },
 };
 
@@ -71,17 +81,20 @@ export class PianoAudioEngine {
     this.convolver = null;
     this.noiseBuffer = null;
 
-    this.profile = "grand_warm";
-    this.volume = 0.78;
+    this.profile = "steinway_grand";
+    this.volume = 0.82;
     this.muted = false;
     this.sustainDown = false;
 
-    this.activeVoices = new Map(); // midi -> Array<voice>
+    this.activeVoices = new Map(); // midi -> voice
     this.sustainedNotes = new Set();
 
-    // 本地热插拔采样缓冲池：[{ midi, buffer }]
+    // 本地热插拔真实钢琴采样缓冲池（支持 88 键逐键实录 + 渐进并发加载 + iOS 延迟解码兜底）
     this.sampleBank = [];
+    this.sampleMap = new Map(); // midi -> AudioBuffer
+    this._pendingRawBuffers = new Map(); // midi -> ArrayBuffer（iOS 解锁前兜底）
     this.samplesLoaded = false;
+    this._loadingPromise = null;
   }
 
   ensureContext() {
@@ -177,34 +190,100 @@ export class PianoAudioEngine {
     }
   }
 
-  /**
-   * 尝试加载用户放入 web/assets/samples/ 的本地真实钢琴采样（如 C3.mp3, F#4.ogg）
-   */
-  async loadLocalSamples(sampleList) {
-    if (!Array.isArray(sampleList) || sampleList.length === 0) {
-      this.sampleBank = [];
-      this.samplesLoaded = false;
-      return 0;
-    }
+  unlock() {
     const ctx = this.ensureContext();
-    const loaded = [];
-    for (const item of sampleList) {
-      const midi = noteNameToMidi(item.name);
-      if (midi === null) continue;
+    if (this._pendingRawBuffers.size > 0) {
+      this._flushPendingDecodes();
+    }
+    return ctx;
+  }
+
+  async _flushPendingDecodes() {
+    if (!this.ctx || this._pendingRawBuffers.size === 0) return;
+    const entries = Array.from(this._pendingRawBuffers.entries());
+    this._pendingRawBuffers.clear();
+    for (const [midi, raw] of entries) {
       try {
-        const res = await fetch(item.url);
-        if (!res.ok) continue;
-        const arr = await res.arrayBuffer();
-        const buffer = await ctx.decodeAudioData(arr);
-        loaded.push({ midi, buffer });
+        const buffer = await this.ctx.decodeAudioData(raw.slice(0));
+        this._registerDecodedSample(midi, buffer);
       } catch {
-        // 忽略无法解码的文件
+        // ignore single decode failure
       }
     }
-    loaded.sort((a, b) => a.midi - b.midi);
-    this.sampleBank = loaded;
-    this.samplesLoaded = loaded.length > 0;
-    return loaded.length;
+  }
+
+  _registerDecodedSample(midi, buffer) {
+    this.sampleMap.set(midi, buffer);
+    this.sampleBank = Array.from(this.sampleMap.entries())
+      .map(([m, buf]) => ({ midi: m, buffer: buf }))
+      .sort((a, b) => a.midi - b.midi);
+    this.samplesLoaded = this.sampleBank.length > 0;
+  }
+
+  /**
+   * 并发渐进加载本地真实施坦威钢琴采样（按距离中央 C4 由近到远优先加载，不阻塞弹奏）
+   */
+  async loadLocalSamples(sampleList, onProgress = null) {
+    if (!Array.isArray(sampleList) || sampleList.length === 0) {
+      return this.sampleBank.length;
+    }
+    if (this.sampleBank.length >= sampleList.length) {
+      return this.sampleBank.length;
+    }
+    if (this._loadingPromise) {
+      return this._loadingPromise;
+    }
+
+    const jobs = sampleList
+      .map((item) => ({ midi: noteNameToMidi(item.name), url: item.url }))
+      .filter((x) => x.midi !== null && x.url && !this.sampleMap.has(x.midi))
+      .sort((a, b) => Math.abs(a.midi - 60) - Math.abs(b.midi - 60));
+
+    if (jobs.length === 0) return this.sampleBank.length;
+
+    this._loadingPromise = (async () => {
+      const ctx = this.ensureContext();
+      let done = this.sampleMap.size;
+      const total = sampleList.length;
+      let cursor = 0;
+      const concurrency = 6;
+
+      const worker = async () => {
+        while (cursor < jobs.length) {
+          const idx = cursor++;
+          const job = jobs[idx];
+          try {
+            const res = await fetch(job.url);
+            if (!res.ok) continue;
+            const arr = await res.arrayBuffer();
+            try {
+              const buffer = await ctx.decodeAudioData(arr.slice(0));
+              this._registerDecodedSample(job.midi, buffer);
+            } catch {
+              // 若 iOS Safari 在用户首次手势前暂拒解码，则暂存原始字节，首次点击即刻解码
+              this._pendingRawBuffers.set(job.midi, arr);
+            }
+          } catch {
+            // 忽略单个文件网络异常
+          } finally {
+            done += 1;
+            if (typeof onProgress === "function") {
+              try {
+                onProgress(this.sampleMap.size, total);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, () => worker()));
+      this._loadingPromise = null;
+      return this.sampleBank.length;
+    })();
+
+    return this._loadingPromise;
   }
 
   noteOn(midi, velocity = 0.78) {
@@ -216,13 +295,17 @@ export class PianoAudioEngine {
     // 同键重击时柔和收敛上一个未结束发声，避免叠加浑浊
     this._releaseVoice(midi, 0.06);
     this.sustainedNotes.delete(midi);
+    if (this._pendingRawBuffers.size > 0) {
+      this._flushPendingDecodes();
+    }
 
-    if (this.profile === "custom_samples" && this.samplesLoaded) {
+    const activeProfile = PROFILES[this.profile] || PROFILES.grand_warm;
+    if (activeProfile.isSampled && this.samplesLoaded) {
       this._triggerSampleVoice(midi, vel, now);
       return;
     }
 
-    const cfg = PROFILES[this.profile] || PROFILES.grand_warm;
+    const cfg = activeProfile.isSampled ? PROFILES.grand_warm : activeProfile;
     const freq = midiToFreq(midi);
     // 音高越高衰减越快，模拟物理琴弦特性
     const pitchNorm = (midi - 21) / 87;
@@ -336,27 +419,57 @@ export class PianoAudioEngine {
 
   _triggerSampleVoice(midi, vel, now) {
     const ctx = this.ctx;
-    let nearest = this.sampleBank[0];
-    let minDiff = Math.abs(midi - nearest.midi);
-    for (const s of this.sampleBank) {
-      const d = Math.abs(midi - s.midi);
-      if (d < minDiff) {
-        minDiff = d;
-        nearest = s;
+    let buffer = this.sampleMap.get(midi);
+    let playbackRate = 1.0;
+
+    if (!buffer) {
+      let nearest = this.sampleBank[0];
+      let minDiff = Math.abs(midi - nearest.midi);
+      for (const s of this.sampleBank) {
+        const d = Math.abs(midi - s.midi);
+        if (d < minDiff) {
+          minDiff = d;
+          nearest = s;
+        }
       }
+      buffer = nearest.buffer;
+      playbackRate = Math.pow(2, (midi - nearest.midi) / 12);
     }
+
     const src = ctx.createBufferSource();
-    src.buffer = nearest.buffer;
-    src.playbackRate.value = Math.pow(2, (midi - nearest.midi) / 12);
+    src.buffer = buffer;
+    if (playbackRate !== 1.0) {
+      src.playbackRate.value = playbackRate;
+    }
 
+    // 力度动态低通滤波：轻触温润丝绒，强奏全频段清亮通透
+    const toneFilter = ctx.createBiquadFilter();
+    toneFilter.type = "lowpass";
+    toneFilter.frequency.setValueAtTime(1400 + Math.pow(vel, 1.3) * 14500, now);
+    toneFilter.Q.value = 0.5;
+
+    // 针对 University of Iowa 施坦威实录电平进行均衡增益校准（柔和压缩器护航防削波）
+    const pitchNorm = (midi - 21) / 87;
+    const registerComp = 1.0 + (pitchNorm > 0.72 ? (pitchNorm - 0.72) * 0.8 : 0);
     const voiceGain = ctx.createGain();
-    voiceGain.gain.setValueAtTime(0.001, now);
-    voiceGain.gain.linearRampToValueAtTime(0.85 * Math.pow(vel, 1.25), now + 0.005);
-    src.connect(voiceGain);
-    voiceGain.connect(this.dryGain);
-    voiceGain.connect(this.wetGain);
-    src.start(now);
+    const targetGain = 2.45 * registerComp * Math.pow(vel, 1.32);
+    voiceGain.gain.setValueAtTime(0.0005, now);
+    voiceGain.gain.linearRampToValueAtTime(targetGain, now + 0.004);
 
+    src.connect(toneFilter);
+    toneFilter.connect(voiceGain);
+
+    let outNode = voiceGain;
+    if (ctx.createStereoPanner) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = (pitchNorm - 0.5) * 0.42;
+      voiceGain.connect(panner);
+      outNode = panner;
+    }
+    outNode.connect(this.dryGain);
+    outNode.connect(this.wetGain);
+
+    src.start(now);
     this.activeVoices.set(midi, { voiceGain, nodes: [src], released: false });
   }
 

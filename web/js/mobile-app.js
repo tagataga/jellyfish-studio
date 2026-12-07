@@ -1124,6 +1124,54 @@ function initEvents() {
   });
 }
 
+// ---------------- 施坦威 88 键实录音源自动加载（支持在线拉取与 SW 离线缓存） ----------------
+function buildDefaultSteinwayList() {
+  const flats = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+  const list = [];
+  for (let midi = 21; midi <= 108; midi++) {
+    const oct = Math.floor(midi / 12) - 1;
+    const name = `${flats[midi % 12]}${oct}`;
+    list.push({ name, url: `assets/samples/${name}.mp3` });
+  }
+  return list;
+}
+
+async function initSteinwayAudio() {
+  const unlockOnce = () => {
+    audio.unlock();
+    window.removeEventListener("pointerdown", unlockOnce, true);
+    window.removeEventListener("touchstart", unlockOnce, true);
+  };
+  window.addEventListener("pointerdown", unlockOnce, true);
+  window.addEventListener("touchstart", unlockOnce, true);
+
+  let sampleList = null;
+  try {
+    const res = await fetch(`${BASE_PATH}/api/samples`, { credentials: "include" });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.samples) && data.samples.length > 0) {
+        sampleList = data.samples.map((s) => ({
+          ...s,
+          url: s.url.startsWith("/") ? `${BASE_PATH}${s.url}` : s.url,
+        }));
+      }
+    }
+  } catch {
+    // 离线时直接使用标准 88 键列表，由 Service Worker 缓存命中
+  }
+
+  if (!sampleList) {
+    sampleList = buildDefaultSteinwayList();
+  }
+
+  audio.setProfile("steinway_grand");
+  const n = await audio.loadLocalSamples(sampleList);
+  if (n > 0) {
+    toast(`🎹 施坦威三角琴就绪（${n} 键实录）`);
+  }
+}
+
 // 注册 Service Worker（兼容根路径与 /piano/ 前缀）
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register(`${BASE_PATH}/sw.js`).catch(() => {});
@@ -1135,5 +1183,6 @@ renderQuizMiniStats();
 updateSyncIndicators();
 nextQuestion();
 initMobileMidi();
+initSteinwayAudio();
 // 如果打开时正连着家里的局域网电脑，静默拉取并合并一次最新数据
 syncWithLanServer(true);

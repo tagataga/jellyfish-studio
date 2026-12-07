@@ -20,7 +20,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "page_turn_midi_note": "21",  # A0（FP-30X 最低音）
     "page_turn_pedal_double_tap": "1",
     "keyboard_octave_offset": "0",
-    "audio_profile": "grand_warm",
+    "audio_profile": "steinway_grand",
     "daily_quiz_goal_minutes": "3",
 }
 
