@@ -1,4 +1,5 @@
 {
+  "id": "./mobile-app",
   "name": "FP-30X Piano Studio",
   "short_name": "FP-30X 练琴",
   "description": "面向 Roland FP-30X 的古典钢琴识谱特训与练琴记忆手账（支持离线刷题与双向同步）",
