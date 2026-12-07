@@ -2,6 +2,9 @@
  * Web MIDI API（Roland FP-30X 零驱动直连）+ 电脑键盘双排映射 + 虚拟 MIDI 真人示范引擎
  */
 
+import { DEMO_PERFORMANCES } from "./demo-repertoire.js";
+export { DEMO_PERFORMANCES };
+
 // 电脑键盘双排映射（相对偏移 0 时：上排 C4..E5，下排 C3..E4）
 export const KEYBOARD_BINDINGS = [
   // 下排低音区（默认 C3=48 起）
@@ -42,57 +45,6 @@ export const KEYBOARD_BINDINGS = [
   { code: "Digit0", label: "0", offset: 27, row: "upper" },
   { code: "KeyP", label: "P", offset: 28, row: "upper" },
 ];
-
-// 内置古典示范片段（含左右手与踏板标记，供离线模拟模式试听与联动演示）
-export const DEMO_PERFORMANCES = {
-  czerny849_1: {
-    name: "车尔尼 Op.849 No.1（示范节选）",
-    bpm: 108,
-    events: [
-      // [beat, midi, durationBeats, velocity]
-      [0, 48, 1.9, 0.56], [0, 52, 1.9, 0.52], [0, 55, 1.9, 0.54],
-      [0, 60, 0.24, 0.72], [0.25, 62, 0.24, 0.66], [0.5, 64, 0.24, 0.7], [0.75, 65, 0.24, 0.68],
-      [1.0, 67, 0.24, 0.76], [1.25, 65, 0.24, 0.67], [1.5, 64, 0.24, 0.68], [1.75, 62, 0.24, 0.65],
-
-      [2, 47, 1.9, 0.54], [2, 50, 1.9, 0.50], [2, 55, 1.9, 0.52],
-      [2.0, 60, 0.24, 0.7], [2.25, 62, 0.24, 0.66], [2.5, 64, 0.24, 0.72], [2.75, 65, 0.24, 0.70],
-      [3.0, 67, 0.24, 0.78], [3.25, 69, 0.24, 0.76], [3.5, 71, 0.24, 0.80], [3.75, 72, 0.24, 0.84],
-
-      [4, 48, 1.9, 0.58], [4, 52, 1.9, 0.52], [4, 55, 1.9, 0.54],
-      [4.0, 74, 0.24, 0.82], [4.25, 72, 0.24, 0.75], [4.5, 71, 0.24, 0.73], [4.75, 69, 0.24, 0.70],
-      [5.0, 67, 0.24, 0.74], [5.25, 65, 0.24, 0.68], [5.5, 64, 0.24, 0.66], [5.75, 62, 0.24, 0.64],
-
-      [6, 48, 2.0, 0.60], [6, 55, 2.0, 0.55], [6, 60, 2.0, 0.74], [6, 64, 2.0, 0.76],
-    ],
-  },
-  bach_bwv939: {
-    name: "巴赫 C 大调小前奏曲 BWV 939（示范节选）",
-    bpm: 88,
-    events: [
-      [0, 48, 0.9, 0.60], [0, 60, 0.45, 0.70], [0.5, 64, 0.45, 0.68],
-      [1, 52, 0.9, 0.58], [1, 67, 0.45, 0.74], [1.5, 72, 0.45, 0.78],
-      [2, 55, 0.9, 0.60], [2, 71, 0.45, 0.72], [2.5, 69, 0.45, 0.70],
-      [3, 53, 0.9, 0.58], [3, 67, 0.45, 0.72], [3.5, 65, 0.45, 0.68],
-
-      [4, 52, 0.9, 0.60], [4, 64, 0.45, 0.72], [4.5, 67, 0.45, 0.74],
-      [5, 50, 0.9, 0.58], [5, 65, 0.45, 0.70], [5.5, 62, 0.45, 0.68],
-      [6, 43, 1.8, 0.62], [6, 64, 0.45, 0.72], [6.5, 62, 0.45, 0.66], [7.0, 60, 1.5, 0.74], [7.0, 48, 1.5, 0.64],
-    ],
-  },
-  satie_gymnopedie: {
-    name: "萨蒂《吉姆诺佩蒂 No.1》（柔和示范）",
-    bpm: 74,
-    events: [
-      [0, 43, 2.7, 0.44], [1, 54, 1.7, 0.40], [1, 59, 1.7, 0.42], [1, 62, 1.7, 0.44],
-      [3, 38, 2.7, 0.44], [4, 54, 1.7, 0.38], [4, 57, 1.7, 0.40], [4, 61, 1.7, 0.42],
-      [6, 43, 2.7, 0.45], [7, 54, 1.7, 0.40], [7, 59, 1.7, 0.42], [7, 62, 1.7, 0.44],
-      [7, 66, 0.95, 0.64], [8, 69, 0.95, 0.68],
-      [9, 38, 2.7, 0.44], [9, 67, 0.95, 0.62], [10, 66, 0.95, 0.60], [11, 61, 0.95, 0.58],
-      [10, 54, 1.7, 0.38], [10, 57, 1.7, 0.40],
-      [12, 43, 2.8, 0.45], [12, 59, 2.6, 0.58], [13, 54, 1.8, 0.38], [13, 62, 1.8, 0.44],
-    ],
-  },
-};
 
 export class MidiBridge {
   constructor(audioEngine) {
@@ -293,7 +245,7 @@ export class MidiBridge {
   }
 
   /**
-   * 播放内置模拟 MIDI 示范演奏（加入轻微真人力度与时间微扰）
+   * 播放内置模拟 MIDI 示范演奏（支持精准延音踏板换踩 + 真人力度与时间微扰）
    */
   playDemo(demoKey) {
     this.stopDemo();
@@ -301,25 +253,36 @@ export class MidiBridge {
     if (!demo) return;
 
     this.demoPlayingKey = demoKey;
+    this.demoActiveMidis = new Set();
     this._emit("demoState", { playing: true, key: demoKey, name: demo.name });
 
     const msPerBeat = 60000 / demo.bpm;
     let maxEndMs = 0;
 
+    for (const [beat, down] of demo.pedals || []) {
+      const tMs = Math.max(0, beat * msPerBeat);
+      maxEndMs = Math.max(maxEndMs, tMs);
+      const tPed = window.setTimeout(() => {
+        this.triggerPedal(Boolean(down), "demo");
+      }, tMs);
+      this.demoTimers.push(tPed);
+    }
+
     for (const [beat, midi, durBeats, baseVel] of demo.events) {
-      // 真人演奏微波动（±12ms 节奏微扰，±0.05 力度波动）
-      const jitterMs = (Math.random() - 0.5) * 22;
+      const jitterMs = (Math.random() - 0.5) * 18;
       const startMs = Math.max(0, beat * msPerBeat + jitterMs);
       const endMs = startMs + durBeats * msPerBeat;
       maxEndMs = Math.max(maxEndMs, endMs);
 
-      const vel = Math.max(0.25, Math.min(0.96, baseVel + (Math.random() - 0.5) * 0.1));
+      const vel = Math.max(0.18, Math.min(0.96, baseVel + (Math.random() - 0.5) * 0.06));
 
       const tOn = window.setTimeout(() => {
+        this.demoActiveMidis?.add(midi);
         this.triggerNoteOn(midi, vel, "demo");
       }, startMs);
 
       const tOff = window.setTimeout(() => {
+        this.demoActiveMidis?.delete(midi);
         this.triggerNoteOff(midi, "demo");
       }, endMs);
 
@@ -328,7 +291,40 @@ export class MidiBridge {
 
     const tDone = window.setTimeout(() => {
       this.stopDemo();
-    }, maxEndMs + 220);
+    }, maxEndMs + 420);
+    this.demoTimers.push(tDone);
+  }
+
+  /**
+   * 直接用三层施坦威自动演奏用户载入的任意标准 .mid 文件
+   */
+  playParsedMidi(parsed, name = "本地 MIDI") {
+    this.stopDemo();
+    if (!parsed || !Array.isArray(parsed.events) || parsed.events.length === 0) return;
+
+    this.demoPlayingKey = "__custom_midi__";
+    this.demoActiveMidis = new Set();
+    this._emit("demoState", { playing: true, key: "__custom_midi__", name });
+
+    for (const ev of parsed.events) {
+      const delay = Math.max(0, Math.round(ev.ms));
+      const tid = window.setTimeout(() => {
+        if (ev.type === "noteon") {
+          this.demoActiveMidis?.add(ev.midi);
+          this.triggerNoteOn(ev.midi, Math.max(0.18, Math.min(0.98, ev.velocity ?? 0.7)), "demo");
+        } else if (ev.type === "noteoff") {
+          this.demoActiveMidis?.delete(ev.midi);
+          this.triggerNoteOff(ev.midi, "demo");
+        } else if (ev.type === "pedal") {
+          this.triggerPedal(Boolean(ev.down), "demo");
+        }
+      }, delay);
+      this.demoTimers.push(tid);
+    }
+
+    const tDone = window.setTimeout(() => {
+      this.stopDemo();
+    }, Math.round(parsed.durationMs) + 700);
     this.demoTimers.push(tDone);
   }
 
@@ -337,7 +333,14 @@ export class MidiBridge {
       clearTimeout(id);
     }
     this.demoTimers = [];
+    if (this.demoActiveMidis) {
+      for (const m of this.demoActiveMidis) {
+        this.triggerNoteOff(m, "demo");
+      }
+      this.demoActiveMidis.clear();
+    }
     if (this.demoPlayingKey) {
+      this.triggerPedal(false, "demo");
       this.demoPlayingKey = null;
       this._emit("demoState", { playing: false, key: null, name: "" });
     }

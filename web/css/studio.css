@@ -989,6 +989,69 @@ body.view-is-stage.is-pure-stage .workspace-main {
   text-align: right;
 }
 
+/* 音乐会级试听曲库浮窗 */
+.jukebox-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.jukebox-list {
+  max-height: 58dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jukebox-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(190, 218, 255, 0.12);
+  background: rgba(14, 20, 32, 0.85);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
+}
+
+.jukebox-item:hover {
+  border-color: rgba(123, 207, 255, 0.45);
+  background: rgba(123, 207, 255, 0.1);
+}
+
+.jukebox-item.is-playing {
+  border-color: var(--accent);
+  background: rgba(217, 174, 102, 0.16);
+}
+
+.jukebox-item__main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.jukebox-item__main strong {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.jukebox-item__main span {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.jukebox-item__badge {
+  font-size: 0.78rem;
+  color: var(--accent-hover);
+  white-space: nowrap;
+}
+
 /* ---------------- 上下双排全 88 键布局（高音在上 / 低音在下 + 内置花体 Ped.） ---------------- */
 .piano-dock.is-dual88 .piano-minimap-row {
   display: none;

@@ -11,6 +11,7 @@
 import { midiToNoteName } from "./audio-engine.js";
 import { renderStaffSvg } from "./staff-svg.js";
 import { exportMidiFile, exportScorePdfFile } from "./export-utils.js";
+import { DEMO_PERFORMANCES, parseMidiArrayBuffer } from "./demo-repertoire.js";
 
 const BASE_PATH = window.location.pathname.startsWith("/piano") ? "/piano" : "";
 const withBase = (p) => `${BASE_PATH}${p.startsWith("/") ? p : "/" + p}`;
@@ -303,6 +304,12 @@ export class StageModule {
           </div>
 
           <div class="stage-quick-pills">
+            <!-- 试听曲库 / 自动演奏（10 首古典与印象派精选 + 本地 MIDI 播放） -->
+            <button type="button" class="jf-pill jf-pill--icon" id="stage-jukebox-btn" title="Demo Repertoire & MIDI Player / 试听曲库与本地 MIDI 演奏">
+              <span aria-hidden="true">♫</span>
+              <span id="stage-jukebox-label">Demo</span>
+            </button>
+
             <!-- 乐谱架开关（翻开的双页谱架图标） -->
             <button type="button" class="jf-pill jf-pill--icon" id="stage-score-toggle" title="Score Stand / 上半屏双页乐谱">
               <svg viewBox="0 0 20 16" width="16" height="14" fill="none" stroke="currentColor" stroke-width="1.4">
@@ -452,6 +459,21 @@ export class StageModule {
           </dialog>
         </div>
 
+        <!-- 音乐会级试听曲库 & 本地 MIDI 自动演奏浮窗 -->
+        <dialog class="studio-dialog jukebox-dialog" id="stage-jukebox-dialog">
+          <div class="dialog-form">
+            <div class="dialog-head">
+              <h3>♫ 施坦威试听曲库（离线可用）</h3>
+              <div class="jukebox-head-actions">
+                <button type="button" class="btn btn-subtle btn-xs" id="stage-midi-load-btn" title="打开本地任意 .mid 标准 MIDI 文件自动演奏">+ MIDI</button>
+                <input type="file" id="stage-midi-file-input" accept=".mid,.midi,audio/midi" hidden />
+                <button type="button" class="icon-close" id="stage-jukebox-close" aria-label="关闭">×</button>
+              </div>
+            </div>
+            <div class="jukebox-list" id="stage-jukebox-list"></div>
+          </div>
+        </dialog>
+
         <!-- 底部 HUD：花体 Ped. 踏板 + 全球通用 88 / 1:1 键盘模式图式切换器 -->
         <div class="stage-bottom-hud">
           <div class="sustain-cluster" id="stage-sustain-wrap">
@@ -501,6 +523,73 @@ export class StageModule {
   }
 
   _bindEvents() {
+    // 试听曲库浮窗（10 首古典与印象派名曲 + 本地 .mid 标准 MIDI 自动演奏）
+    const jukeDlg = this.root.querySelector("#stage-jukebox-dialog");
+    const jukeList = this.root.querySelector("#stage-jukebox-list");
+    const jukeBtn = this.root.querySelector("#stage-jukebox-btn");
+    const jukeLabel = this.root.querySelector("#stage-jukebox-label");
+
+    const renderJukebox = () => {
+      const playingKey = this.midi.demoPlayingKey;
+      jukeList.innerHTML = Object.entries(DEMO_PERFORMANCES)
+        .map(([key, item]) => {
+          const active = playingKey === key;
+          return `
+            <button type="button" class="jukebox-item ${active ? "is-playing" : ""}" data-demo-key="${key}">
+              <div class="jukebox-item__main">
+                <strong>${item.name}</strong>
+                <span>${item.composer || ""} · ${item.era || ""}</span>
+              </div>
+              <span class="jukebox-item__badge">${active ? "■ 停止" : "▶ 试听"}</span>
+            </button>
+          `;
+        })
+        .join("");
+      jukeList.querySelectorAll("[data-demo-key]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const k = btn.dataset.demoKey;
+          this.audio.unlock();
+          if (this.midi.demoPlayingKey === k) {
+            this.midi.stopDemo();
+          } else {
+            this.midi.playDemo(k);
+            jukeDlg.close();
+          }
+          renderJukebox();
+        });
+      });
+    };
+
+    jukeBtn.addEventListener("click", () => {
+      renderJukebox();
+      jukeDlg.showModal();
+    });
+    this.root.querySelector("#stage-jukebox-close").addEventListener("click", () => jukeDlg.close());
+
+    const midiLoadBtn = this.root.querySelector("#stage-midi-load-btn");
+    const midiFileInput = this.root.querySelector("#stage-midi-file-input");
+    midiLoadBtn.addEventListener("click", () => midiFileInput.click());
+    midiFileInput.addEventListener("change", async () => {
+      const f = midiFileInput.files?.[0];
+      midiFileInput.value = "";
+      if (!f) return;
+      try {
+        this.audio.unlock();
+        const buf = await f.arrayBuffer();
+        const parsed = parseMidiArrayBuffer(buf);
+        jukeDlg.close();
+        this.midi.playParsedMidi(parsed, f.name.replace(/\.midi?$/i, ""));
+      } catch (err) {
+        this.notify?.(`MIDI 解析失败：${err.message}`, "error");
+      }
+    });
+
+    this.midi.on("demoState", ({ playing }) => {
+      jukeBtn.classList.toggle("is-active", playing);
+      if (jukeLabel) jukeLabel.textContent = playing ? "Playing" : "Demo";
+      if (jukeDlg.open) renderJukebox();
+    });
+
     const staffToggle = this.root.querySelector("#stage-toggle-staff");
     const staffGlass = this.root.querySelector("#stage-staff-glass");
     staffToggle.addEventListener("click", () => {
@@ -1259,7 +1348,9 @@ export class StageModule {
       if (this.sustainLocked || this.sustainMomentary || this.audio.sustainDown) {
         this.sustainedMidis.add(midi);
       }
-      this._recordPlayedNoteOn(midi, velocity);
+      if (source !== "demo") {
+        this._recordPlayedNoteOn(midi, velocity);
+      }
       this._pulseJellyfish(midi, velocity);
       this._flashDynamicLayer(this.audio.lastDynamicLayer || (velocity < 0.44 ? "pp" : velocity > 0.78 ? "ff" : "mf"));
       this._refreshHarmonyDisplay();
@@ -1269,17 +1360,21 @@ export class StageModule {
       }
     });
 
-    this.midi.on("noteoff", ({ midi }) => {
+    this.midi.on("noteoff", ({ midi, source }) => {
       this.heldMidis.delete(midi);
       if (!this.audio.sustainDown) {
         this.sustainedMidis.delete(midi);
       }
-      this._recordPlayedNoteOff(midi);
+      if (source !== "demo") {
+        this._recordPlayedNoteOff(midi);
+      }
       this._refreshHarmonyDisplay();
     });
 
     this.midi.on("pedal", ({ down, source }) => {
-      this._recordPedal(down);
+      if (source !== "demo") {
+        this._recordPedal(down);
+      }
       const btn = this.root.querySelector("#stage-sustain-btn");
       btn?.classList.toggle("is-down", down || this.sustainLocked);
       this.keyboard.syncExternalSustain(down || this.sustainLocked, this.sustainLocked);
