@@ -450,7 +450,7 @@ function setupDockControls() {
   });
 
   midi.on("pedal", ({ down }) => {
-    pedalReadout.textContent = down ? "延音：踩下" : "延音：抬起";
+    pedalReadout.textContent = down ? "Ped. ●" : "Ped. ○";
     pedalReadout.classList.toggle("is-pedal-down", down);
   });
 

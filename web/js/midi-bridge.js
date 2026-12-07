@@ -201,6 +201,12 @@ export class MidiBridge {
     this._emit("noteoff", { midi, source, time: performance.now() });
   }
 
+  triggerPedal(down, source = "touch") {
+    const next = Boolean(down);
+    this.audio.setSustain(next);
+    this._emit("pedal", { down: next, value: next ? 127 : 0, source, time: performance.now() });
+  }
+
   setOctaveOffset(offset) {
     this.octaveOffset = Math.max(-2, Math.min(2, Number(offset) || 0));
     this._emitStatus(

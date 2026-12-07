@@ -237,7 +237,7 @@ export class StageModule {
 
   syncSustainFromKeyboard({ down, locked }) {
     this.sustainLocked = Boolean(locked);
-    this.audio.setSustain(Boolean(down));
+    this.midi.triggerPedal(Boolean(down), "touch");
     const btn = this.root.querySelector("#stage-sustain-btn");
     const lockBtn = this.root.querySelector("#stage-sustain-lock");
     btn?.classList.toggle("is-down", Boolean(down));
@@ -737,7 +737,7 @@ export class StageModule {
     sustainBtn.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
     const syncSustain = () => {
       const active = this.sustainLocked || this.sustainMomentary;
-      this.audio.setSustain(active);
+      this.midi.triggerPedal(active, "touch");
       this.keyboard.syncExternalSustain(active, this.sustainLocked);
       sustainBtn.classList.toggle("is-down", active);
       sustainLock.classList.toggle("is-active", this.sustainLocked);
@@ -1089,12 +1089,12 @@ export class StageModule {
       this._refreshHarmonyDisplay();
     });
 
-    this.midi.on("pedal", ({ down }) => {
+    this.midi.on("pedal", ({ down, source }) => {
       this._recordPedal(down);
       const btn = this.root.querySelector("#stage-sustain-btn");
       btn?.classList.toggle("is-down", down || this.sustainLocked);
       this.keyboard.syncExternalSustain(down || this.sustainLocked, this.sustainLocked);
-      if (down && this.scoreMode && this.pdfDoc) {
+      if (down && source === "midi" && this.scoreMode && this.pdfDoc) {
         const now = performance.now();
         if (now - this._lastPedalTapAt < 420) {
           this._turnPage(1);
