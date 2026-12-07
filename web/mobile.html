@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#0f1012" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="/assets/icon-192.png" />
+  <title>FP-30X 练琴 · 移动伴侣</title>
+  <link rel="stylesheet" href="/css/mobile.css" />
+</head>
+<body>
+  <header class="m-topbar">
+    <span class="m-brand">FP-30X 练琴</span>
+    <button type="button" class="m-sync-trigger" id="m-top-sync-btn">
+      <span id="m-sync-badge">离线就绪</span>
+    </button>
+  </header>
+
+  <main class="m-main">
+    <!-- 1. 识谱特训（默认首屏） -->
+    <section id="m-tab-quiz" class="m-panel">
+      <div class="m-level-scroll" id="m-level-bar" role="tablist" aria-label="识谱难度">
+        <button type="button" class="m-seg" data-level="1">Lv.1 高音</button>
+        <button type="button" class="m-seg is-active" data-level="2">Lv.2 低音</button>
+        <button type="button" class="m-seg" data-level="3">Lv.3 加线</button>
+        <button type="button" class="m-seg" data-level="4">Lv.4 调号</button>
+        <button type="button" class="m-seg" data-level="5">Lv.5 音程</button>
+      </div>
+
+      <div class="m-quiz-status">
+        <span id="m-quiz-key" class="tabular">低音谱表 · C 大调</span>
+        <span id="m-quiz-clock" class="m-clock tabular" hidden>03:00</span>
+        <span id="m-quiz-streak" class="tabular">连击 0</span>
+      </div>
+
+      <div class="m-staff-card">
+        <div id="m-staff-canvas" class="m-staff-canvas"></div>
+        <div class="m-staff-foot">
+          <span id="m-quiz-feedback" class="m-feedback">点击下方音名或琴键作答</span>
+          <div class="m-staff-foot-btns">
+            <button type="button" class="m-link" id="m-btn-replay">试听</button>
+            <button type="button" class="m-link" id="m-btn-skip">看答案</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="m-input-mode-row">
+        <div class="m-mode-switch" id="m-input-mode-switch">
+          <button type="button" class="m-seg is-active" data-mode="names">单手音名速答</button>
+          <button type="button" class="m-seg" data-mode="piano">触控琴键</button>
+        </div>
+        <button type="button" class="m-btn-subtle" id="m-sprint-btn">3 分钟打卡</button>
+      </div>
+
+      <!-- 模式 A：单手音名大按键（通勤利器） -->
+      <div id="m-pad-names" class="m-name-pad">
+        <div class="m-acc-row" id="m-acc-row">
+          <button type="button" class="m-acc-btn" data-acc="b">降 ♭</button>
+          <button type="button" class="m-acc-btn is-active" data-acc="">还原 ♮</button>
+          <button type="button" class="m-acc-btn" data-acc="#">升 ♯</button>
+        </div>
+        <div class="m-letter-grid" id="m-letter-grid">
+          <button type="button" class="m-letter-btn" data-letter="C">C</button>
+          <button type="button" class="m-letter-btn" data-letter="D">D</button>
+          <button type="button" class="m-letter-btn" data-letter="E">E</button>
+          <button type="button" class="m-letter-btn" data-letter="F">F</button>
+          <button type="button" class="m-letter-btn" data-letter="G">G</button>
+          <button type="button" class="m-letter-btn" data-letter="A">A</button>
+          <button type="button" class="m-letter-btn" data-letter="B">B</button>
+        </div>
+      </div>
+
+      <!-- 模式 B：大尺寸两八度触控钢琴 -->
+      <div id="m-pad-piano" class="m-piano-pad" hidden>
+        <div class="m-piano-oct-bar">
+          <button type="button" class="m-btn-subtle" id="m-oct-down">− 低八度</button>
+          <span id="m-oct-label" class="tabular">C2 – B3</span>
+          <button type="button" class="m-btn-subtle" id="m-oct-up">高八度 +</button>
+        </div>
+        <div class="m-piano-scroller">
+          <div id="m-piano-keys" class="m-piano-keys"></div>
+        </div>
+      </div>
+
+      <div class="m-mini-stats">
+        <div>
+          <span class="m-muted">最近反应</span>
+          <strong class="tabular" id="m-stat-last">—</strong>
+        </div>
+        <div>
+          <span class="m-muted">低音均速</span>
+          <strong class="tabular" id="m-stat-bass">—</strong>
+        </div>
+        <div>
+          <span class="m-muted">累计正确率</span>
+          <strong class="tabular" id="m-stat-acc">—</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 练琴手账 -->
+    <section id="m-tab-memory" class="m-panel" hidden>
+      <div class="m-section-head">
+        <h2>练琴记忆手账</h2>
+        <button type="button" class="m-btn-primary" id="m-add-piece-btn">新增曲目</button>
+      </div>
+
+      <div class="m-filter-row">
+        <div class="m-mode-switch" id="m-mem-filter">
+          <button type="button" class="m-seg is-active" data-cat="all">全部</button>
+          <button type="button" class="m-seg" data-cat="czerny849">849</button>
+          <button type="button" class="m-seg" data-cat="classical_mini">小曲</button>
+          <button type="button" class="m-seg" data-cat="active">在练</button>
+        </div>
+        <input type="search" id="m-mem-search" class="m-input" placeholder="搜索曲名或调性..." />
+      </div>
+
+      <div id="m-piece-list" class="m-list"></div>
+    </section>
+
+    <!-- 3. 乐谱目录与难点页 -->
+    <section id="m-tab-scores" class="m-panel" hidden>
+      <div class="m-section-head">
+        <h2>乐谱与难点书签</h2>
+      </div>
+      <p class="m-sub">连着电脑 Wi-Fi 时可直接打开或下载 PDF；断网外出也能查看所有曲目的难点页码标记。</p>
+      <div id="m-score-list" class="m-list"></div>
+    </section>
+
+    <!-- 4. 双通道同步中心 -->
+    <section id="m-tab-sync" class="m-panel" hidden>
+      <div class="m-section-head">
+        <h2>双端数据同步</h2>
+      </div>
+
+      <div class="m-card">
+        <div class="m-sync-grid">
+          <div>
+            <span class="m-muted">待同步变更</span>
+            <strong class="tabular" id="m-sync-pending">0 项</strong>
+          </div>
+          <div>
+            <span class="m-muted">上次同步</span>
+            <strong class="tabular" id="m-sync-last">尚未同步</strong>
+          </div>
+          <div>
+            <span class="m-muted">手机本地题量</span>
+            <strong class="tabular" id="m-sync-attempts">0 题</strong>
+          </div>
+          <div>
+            <span class="m-muted">连续打卡</span>
+            <strong class="tabular" id="m-sync-streak">0 天</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="m-card">
+        <h3>方式一：回家局域网一键双向合并</h3>
+        <p class="m-sub">手机与电脑在同一 Wi-Fi 下，点下方按钮把手机离线刷的识谱记录、手账批注与电脑端 SQLite 无冲突合并。</p>
+        <label class="m-field">
+          <span>电脑端服务地址</span>
+          <input type="url" id="m-server-url" class="m-input" placeholder="http://192.168.x.x:8765" />
+        </label>
+        <button type="button" class="m-btn-primary m-btn-full" id="m-lan-sync-btn">立即与电脑双向同步</button>
+      </div>
+
+      <div class="m-card">
+        <h3>方式二：Google Drive 快照文件同步</h3>
+        <p class="m-sub">电脑不在身边时，可通过 Google Drive 里的 <code>fp30x-sync.json</code> 双向导入或导出进度。</p>
+        <div class="m-btn-row">
+          <button type="button" class="m-btn-subtle m-btn-full" id="m-export-snap-btn">导出 / 分享快照</button>
+          <button type="button" class="m-btn-subtle m-btn-full" id="m-import-snap-btn">导入 Drive 快照</button>
+          <input type="file" id="m-import-file" accept=".json,application/json" hidden />
+        </div>
+      </div>
+
+      <div class="m-card" id="m-pwa-card">
+        <h3>安装到 Android 手机桌面</h3>
+        <p class="m-sub" id="m-pwa-hint">在 Android Chrome 右上角菜单点击「添加到主屏幕」或「安装应用」，即可像原生 App 一样全屏离线使用。</p>
+        <button type="button" class="m-btn-primary m-btn-full" id="m-install-pwa-btn" hidden>一键安装到手机桌面</button>
+      </div>
+    </section>
+  </main>
+
+  <nav class="m-bottom-nav" aria-label="移动端导航">
+    <button type="button" class="m-nav-item is-active" data-tab="quiz">识谱</button>
+    <button type="button" class="m-nav-item" data-tab="memory">手账</button>
+    <button type="button" class="m-nav-item" data-tab="scores">谱库</button>
+    <button type="button" class="m-nav-item" data-tab="sync">同步</button>
+  </nav>
+
+  <!-- 曲目详情与快速打卡弹窗 -->
+  <dialog class="m-dialog" id="m-piece-dialog">
+    <div class="m-dialog-inner" id="m-piece-dialog-body"></div>
+  </dialog>
+
+  <!-- 新增曲目弹窗 -->
+  <dialog class="m-dialog" id="m-add-dialog">
+    <form method="dialog" class="m-dialog-inner" id="m-add-form">
+      <div class="m-dialog-head">
+        <h3>新增练习曲目</h3>
+        <button type="button" class="m-close" data-close>×</button>
+      </div>
+      <label class="m-field">
+        <span>曲目名称</span>
+        <input name="title" class="m-input" required placeholder="例如：小奏鸣曲 Op.36 No.1" />
+      </label>
+      <label class="m-field">
+        <span>作曲家</span>
+        <input name="composer" class="m-input" placeholder="例如：M. Clementi" />
+      </label>
+      <div class="m-field-row">
+        <label class="m-field">
+          <span>分类</span>
+          <select name="category" class="m-input">
+            <option value="classical_mini">古典小曲</option>
+            <option value="czerny849">车尔尼 849</option>
+            <option value="repertoire">进阶曲目</option>
+          </select>
+        </label>
+        <label class="m-field">
+          <span>目标 BPM</span>
+          <input name="target_bpm" type="number" class="m-input" value="104" />
+        </label>
+      </div>
+      <label class="m-field">
+        <span>批注与要点</span>
+        <textarea name="notes" rows="3" class="m-input" placeholder="记下指法或难点"></textarea>
+      </label>
+      <button type="submit" class="m-btn-primary m-btn-full">保存到本地手账</button>
+    </form>
+  </dialog>
+
+  <div class="m-toast-host" id="m-toast-host" aria-live="polite"></div>
+
+  <script type="module" src="/js/mobile-app.js"></script>
+</body>
+</html>

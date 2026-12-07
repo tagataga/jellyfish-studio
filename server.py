@@ -11,6 +11,7 @@ import re
 import shutil
 import socket
 import sys
+import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -247,6 +248,19 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     self.send_json({"ok": True, "scores": db.list_scores(conn)})
                 return
 
+            if path == "/api/sync/export":
+                with db.get_conn() as conn:
+                    snap = db.export_sync_snapshot(conn)
+                raw = json.dumps(snap, ensure_ascii=False, indent=2).encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Content-Disposition", 'attachment; filename="fp30x-sync.json"')
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
             m_file = re.fullmatch(r"/api/scores/(\d+)/file", path)
             if m_file:
                 score_id = int(m_file.group(1))
@@ -281,14 +295,16 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 last_measure = str(body.get("last_measure", "")).strip()
                 ts = db.now_iso()
                 with db.get_conn() as conn:
+                    c_uid = str(body.get("client_uid") or f"piece:{title}|{composer}")
                     cur = conn.execute(
                         """
                         INSERT INTO pieces (
-                            title, composer, category, key_signature, status,
+                            client_uid, title, composer, category, key_signature, status,
                             current_bpm, target_bpm, last_measure, notes, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
+                            c_uid,
                             title,
                             composer,
                             category,
@@ -329,11 +345,11 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     conn.execute(
                         """
                         INSERT INTO practice_logs (
-                            piece_id, log_type, duration_minutes, bpm,
+                            client_uid, piece_id, log_type, duration_minutes, bpm,
                             stopped_at, memo, practiced_on, created_at
-                        ) VALUES (?, 'piece', ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, 'piece', ?, ?, ?, ?, ?, ?)
                         """,
-                        (piece_id, duration, bpm, stopped_at, memo, practiced_on, ts),
+                        (str(body.get("client_uid") or uuid.uuid4()), piece_id, duration, bpm, stopped_at, memo, practiced_on, ts),
                     )
 
                     updated_bpm = bpm if bpm is not None else piece["current_bpm"]
@@ -394,11 +410,12 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     conn.execute(
                         """
                         INSERT INTO quiz_attempts (
-                            level, clef, key_sig, prompt_id, midi_notes,
+                            client_uid, level, clef, key_sig, prompt_id, midi_notes,
                             note_label, correct, reaction_ms, input_source, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
+                            str(body.get("client_uid") or uuid.uuid4()),
                             level,
                             clef,
                             key_sig,
@@ -423,11 +440,11 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     conn.execute(
                         """
                         INSERT INTO practice_logs (
-                            piece_id, log_type, duration_minutes, bpm,
+                            client_uid, piece_id, log_type, duration_minutes, bpm,
                             stopped_at, memo, practiced_on, created_at
-                        ) VALUES (NULL, 'quiz', ?, NULL, '', ?, ?, ?)
+                        ) VALUES (?, NULL, 'quiz', ?, NULL, '', ?, ?, ?)
                         """,
-                        (duration, memo, db.today_str(), db.now_iso()),
+                        (str(body.get("client_uid") or uuid.uuid4()), duration, memo, db.today_str(), db.now_iso()),
                     )
                     cal = db.get_calendar_and_streak(conn)
                 self.send_json({"ok": True, "calendar": cal})
@@ -447,6 +464,18 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/scores/sync-gdrive":
                 body = self.read_json_body()
                 self.handle_sync_gdrive(body)
+                return
+
+            if path == "/api/sync/merge":
+                body = self.read_json_body()
+                with db.get_conn() as conn:
+                    result = db.merge_sync_payload(conn, body)
+                self.send_json({"ok": True, **result})
+                return
+
+            if path == "/api/sync/gdrive-snapshot":
+                body = self.read_json_body()
+                self.handle_sync_gdrive_snapshot(body)
                 return
 
             if path == "/api/settings/test-gdrive":
@@ -734,6 +763,41 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def handle_sync_gdrive_snapshot(self, body: dict[str, Any]) -> None:
+        """与 Google Drive 目录里的 fp30x-sync.json 双向合并并写回最新快照。"""
+        override_dir = str(body.get("gdrive_sync_dir", "")).strip()
+        with db.get_conn() as conn:
+            settings = db.get_settings(conn)
+            target_str = override_dir or settings.get("gdrive_sync_dir", "").strip()
+            if not target_str:
+                self.send_error_json("请先在设置中配置本机 Google Drive 同步文件夹路径")
+                return
+            target_root = Path(target_str)
+            target_root.mkdir(parents=True, exist_ok=True)
+            snap_file = target_root / "fp30x-sync.json"
+
+            merge_summary = {"added_pieces": 0, "updated_pieces": 0, "added_logs": 0, "added_attempts": 0}
+            if snap_file.exists():
+                try:
+                    incoming = json.loads(snap_file.read_text(encoding="utf-8"))
+                    if isinstance(incoming, dict):
+                        res = db.merge_sync_payload(conn, incoming)
+                        merge_summary = res["summary"]
+                except Exception:
+                    pass
+
+            latest = db.export_sync_snapshot(conn)
+            snap_file.write_text(json.dumps(latest, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        self.send_json(
+            {
+                "ok": True,
+                "snapshot_path": str(snap_file),
+                "summary": merge_summary,
+                "snapshot": latest,
+            }
+        )
+
     def get_network_payload(self) -> dict[str, Any]:
         lan_ip = detect_lan_ip()
         port = self.server.server_address[1]
@@ -742,6 +806,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             "port": port,
             "studio_url": f"http://127.0.0.1:{port}",
             "ipad_url": f"http://{lan_ip}:{port}/ipad.html",
+            "mobile_url": f"http://{lan_ip}:{port}/mobile.html",
         }
 
     # ---------------- Static Files ----------------
@@ -769,6 +834,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             ctype = "text/html; charset=utf-8"
         elif target.suffix == ".svg":
             ctype = "image/svg+xml"
+        elif target.suffix == ".webmanifest":
+            ctype = "application/manifest+json; charset=utf-8"
+        elif target.suffix == ".png":
+            ctype = "image/png"
         elif not ctype:
             ctype = "application/octet-stream"
 
@@ -794,6 +863,7 @@ def main() -> None:
     lan_ip = detect_lan_ip()
     httpd = ThreadingHTTPServer((args.host, args.port), StudioRequestHandler)
     print(f"[FP-30X Studio] 本地工作台：http://127.0.0.1:{args.port}", flush=True)
+    print(f"[FP-30X Studio] Android 手机端：http://{lan_ip}:{args.port}/mobile.html", flush=True)
     print(f"[FP-30X Studio] iPad 伴侣页：http://{lan_ip}:{args.port}/ipad.html", flush=True)
     print("[FP-30X Studio] 按 Ctrl+C 停止服务。", flush=True)
     try:

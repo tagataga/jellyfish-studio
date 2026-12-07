@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -97,6 +98,7 @@ def init_db() -> None:
 
             CREATE TABLE IF NOT EXISTS pieces (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                client_uid TEXT,
                 title TEXT NOT NULL,
                 composer TEXT NOT NULL DEFAULT '',
                 category TEXT NOT NULL DEFAULT 'classical_mini',
@@ -116,6 +118,7 @@ def init_db() -> None:
 
             CREATE TABLE IF NOT EXISTS practice_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                client_uid TEXT,
                 piece_id INTEGER,
                 log_type TEXT NOT NULL DEFAULT 'piece',
                 duration_minutes INTEGER NOT NULL DEFAULT 0,
@@ -129,6 +132,7 @@ def init_db() -> None:
 
             CREATE TABLE IF NOT EXISTS quiz_attempts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                client_uid TEXT,
                 level INTEGER NOT NULL,
                 clef TEXT NOT NULL,
                 key_sig TEXT NOT NULL DEFAULT 'C',
@@ -167,6 +171,23 @@ def init_db() -> None:
             """
         )
 
+        # 平滑迁移：为已存在的旧库补充 client_uid 字段与唯一索引
+        for tbl in ("pieces", "practice_logs", "quiz_attempts"):
+            cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+            if "client_uid" not in cols:
+                conn.execute(f"ALTER TABLE {tbl} ADD COLUMN client_uid TEXT")
+            conn.execute(
+                f"CREATE UNIQUE INDEX IF NOT EXISTS idx_{tbl}_client_uid ON {tbl}(client_uid) WHERE client_uid IS NOT NULL"
+            )
+
+        # 为尚未赋 client_uid 的历史记录补齐稳定标识
+        for row in conn.execute("SELECT id, title, composer FROM pieces WHERE client_uid IS NULL").fetchall():
+            stable_uid = f"piece:{row['title'].strip()}|{row['composer'].strip()}"
+            conn.execute("UPDATE pieces SET client_uid = ? WHERE id = ?", (stable_uid, row["id"]))
+        for tbl in ("practice_logs", "quiz_attempts"):
+            for row in conn.execute(f"SELECT id FROM {tbl} WHERE client_uid IS NULL").fetchall():
+                conn.execute(f"UPDATE {tbl} SET client_uid = ? WHERE id = ?", (str(uuid.uuid4()), row["id"]))
+
         # 初始化默认设置
         for k, v in DEFAULT_SETTINGS.items():
             conn.execute(
@@ -182,11 +203,21 @@ def init_db() -> None:
                 conn.execute(
                     """
                     INSERT INTO pieces (
-                        title, composer, category, opus_no, key_signature,
+                        client_uid, title, composer, category, opus_no, key_signature,
                         status, current_bpm, target_bpm, notes, created_at, updated_at
-                    ) VALUES (?, ?, 'czerny849', ?, ?, 'new', 0, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, 'czerny849', ?, ?, 'new', 0, ?, ?, ?, ?)
                     """,
-                    (title, "Carl Czerny", opus_no, key_sig, target_bpm, note, ts, ts),
+                    (
+                        f"piece:{title}|Carl Czerny",
+                        title,
+                        "Carl Czerny",
+                        opus_no,
+                        key_sig,
+                        target_bpm,
+                        note,
+                        ts,
+                        ts,
+                    ),
                 )
             for idx, (title, composer, key_sig, target_bpm, note) in enumerate(
                 CLASSICAL_MINI_SEED, start=1
@@ -194,11 +225,21 @@ def init_db() -> None:
                 conn.execute(
                     """
                     INSERT INTO pieces (
-                        title, composer, category, opus_no, key_signature,
+                        client_uid, title, composer, category, opus_no, key_signature,
                         status, current_bpm, target_bpm, notes, created_at, updated_at
-                    ) VALUES (?, ?, 'classical_mini', ?, ?, 'new', 0, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, 'classical_mini', ?, ?, 'new', 0, ?, ?, ?, ?)
                     """,
-                    (title, composer, idx, key_sig, target_bpm, note, ts, ts),
+                    (
+                        f"piece:{title}|{composer}",
+                        title,
+                        composer,
+                        idx,
+                        key_sig,
+                        target_bpm,
+                        note,
+                        ts,
+                        ts,
+                    ),
                 )
 
 
@@ -500,3 +541,257 @@ def list_scores(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             item["bookmarks"] = []
         scores.append(item)
     return scores
+
+
+def export_sync_snapshot(conn: sqlite3.Connection) -> dict[str, Any]:
+    """导出可供 Android PWA 与 Google Drive 双向同步的完整轻量 JSON 快照。"""
+    pieces = list_pieces(conn)
+    piece_uid_by_id = {p["id"]: p.get("client_uid") for p in pieces}
+
+    logs = []
+    for r in conn.execute(
+        "SELECT * FROM practice_logs ORDER BY practiced_on DESC, id DESC LIMIT 1000"
+    ).fetchall():
+        item = dict(r)
+        item["piece_uid"] = piece_uid_by_id.get(item.get("piece_id"))
+        logs.append(item)
+
+    attempts = []
+    for r in conn.execute(
+        "SELECT * FROM quiz_attempts ORDER BY created_at DESC, id DESC LIMIT 2500"
+    ).fetchall():
+        item = dict(r)
+        try:
+            item["midi_notes"] = json.loads(item["midi_notes"])
+        except Exception:
+            item["midi_notes"] = []
+        attempts.append(item)
+
+    settings = get_settings(conn)
+    remind_days = int(settings.get("review_remind_days", "10") or "10")
+
+    return {
+        "schema_version": 1,
+        "exported_at": now_iso(),
+        "pieces": pieces,
+        "practice_logs": logs,
+        "quiz_attempts": attempts,
+        "quiz_stats": get_quiz_stats(conn),
+        "calendar": get_calendar_and_streak(conn),
+        "reminders": get_review_reminders(conn, remind_days),
+        "scores": list_scores(conn),
+    }
+
+
+def merge_sync_payload(conn: sqlite3.Connection, payload: dict[str, Any]) -> dict[str, Any]:
+    """
+    幂等双向合并来自 Android 端或 Google Drive 快照的数据：
+    - pieces: 按 client_uid 匹配，较新 updated_at 胜出（LWW）
+    - practice_logs & quiz_attempts: 按 client_uid 幂等去重插入（绝不重复累加）
+    """
+    added_pieces = 0
+    updated_pieces = 0
+    added_logs = 0
+    added_attempts = 0
+    touched_piece_ids: set[int] = set()
+
+    # 1. 合并曲目
+    uid_to_id: dict[str, int] = {}
+    for row in conn.execute("SELECT id, client_uid, updated_at FROM pieces").fetchall():
+        if row["client_uid"]:
+            uid_to_id[row["client_uid"]] = row["id"]
+
+    for p in payload.get("pieces") or []:
+        if not isinstance(p, dict):
+            continue
+        title = str(p.get("title", "")).strip()
+        if not title:
+            continue
+        composer = str(p.get("composer", "")).strip()
+        c_uid = str(p.get("client_uid") or f"piece:{title}|{composer}").strip()
+        in_updated = str(p.get("updated_at") or p.get("created_at") or now_iso())
+        in_created = str(p.get("created_at") or in_updated)
+
+        existing = conn.execute("SELECT * FROM pieces WHERE client_uid = ?", (c_uid,)).fetchone()
+        if not existing:
+            cur = conn.execute(
+                """
+                INSERT INTO pieces (
+                    client_uid, title, composer, category, opus_no, key_signature,
+                    status, current_bpm, target_bpm, last_measure, notes,
+                    total_minutes, last_practiced_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    c_uid,
+                    title,
+                    composer,
+                    str(p.get("category") or "classical_mini"),
+                    p.get("opus_no"),
+                    str(p.get("key_signature") or "C 大调"),
+                    str(p.get("status") or "new"),
+                    int(p.get("current_bpm") or 0),
+                    int(p.get("target_bpm") or 100),
+                    str(p.get("last_measure") or ""),
+                    str(p.get("notes") or ""),
+                    int(p.get("total_minutes") or 0),
+                    p.get("last_practiced_at"),
+                    in_created,
+                    in_updated,
+                ),
+            )
+            uid_to_id[c_uid] = cur.lastrowid
+            added_pieces += 1
+        else:
+            uid_to_id[c_uid] = existing["id"]
+            if in_updated > (existing["updated_at"] or ""):
+                conn.execute(
+                    """
+                    UPDATE pieces
+                    SET title = ?, composer = ?, key_signature = ?, status = ?,
+                        current_bpm = ?, target_bpm = ?, last_measure = ?, notes = ?,
+                        last_practiced_at = COALESCE(?, last_practiced_at),
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        title,
+                        composer,
+                        str(p.get("key_signature") or existing["key_signature"]),
+                        str(p.get("status") or existing["status"]),
+                        int(p.get("current_bpm") if p.get("current_bpm") is not None else existing["current_bpm"]),
+                        int(p.get("target_bpm") if p.get("target_bpm") is not None else existing["target_bpm"]),
+                        str(p.get("last_measure") if p.get("last_measure") is not None else existing["last_measure"]),
+                        str(p.get("notes") if p.get("notes") is not None else existing["notes"]),
+                        p.get("last_practiced_at"),
+                        in_updated,
+                        existing["id"],
+                    ),
+                )
+                updated_pieces += 1
+
+    # 2. 合并练习打卡流水（幂等去重）
+    for log in payload.get("practice_logs") or []:
+        if not isinstance(log, dict):
+            continue
+        l_uid = str(log.get("client_uid") or "").strip()
+        if not l_uid:
+            continue
+        piece_uid = str(log.get("piece_uid") or "").strip()
+        piece_id = uid_to_id.get(piece_uid) if piece_uid else None
+        if piece_id is None and log.get("piece_id") is not None:
+            # 尝试按本地 id 校验
+            row = conn.execute("SELECT id FROM pieces WHERE id = ?", (log["piece_id"],)).fetchone()
+            if row:
+                piece_id = row["id"]
+
+        cur = conn.execute(
+            """
+            INSERT OR IGNORE INTO practice_logs (
+                client_uid, piece_id, log_type, duration_minutes, bpm,
+                stopped_at, memo, practiced_on, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                l_uid,
+                piece_id,
+                str(log.get("log_type") or ("piece" if piece_id else "quiz")),
+                max(1, int(log.get("duration_minutes") or 1)),
+                int(log["bpm"]) if log.get("bpm") not in (None, "", 0, "0") else None,
+                str(log.get("stopped_at") or ""),
+                str(log.get("memo") or ""),
+                str(log.get("practiced_on") or today_str()),
+                str(log.get("created_at") or now_iso()),
+            ),
+        )
+        if cur.rowcount > 0:
+            added_logs += 1
+            if piece_id:
+                touched_piece_ids.add(piece_id)
+
+    # 重算新增了流水的曲目累计时长与最近练习时间
+    for pid in touched_piece_ids:
+        agg = conn.execute(
+            """
+            SELECT COALESCE(SUM(duration_minutes), 0) AS mins,
+                   MAX(created_at) AS last_ts
+            FROM practice_logs WHERE piece_id = ?
+            """,
+            (pid,),
+        ).fetchone()
+        latest_bpm_row = conn.execute(
+            """
+            SELECT bpm, stopped_at FROM practice_logs
+            WHERE piece_id = ? AND bpm IS NOT NULL AND bpm > 0
+            ORDER BY practiced_on DESC, id DESC LIMIT 1
+            """,
+            (pid,),
+        ).fetchone()
+        conn.execute(
+            """
+            UPDATE pieces
+            SET total_minutes = MAX(total_minutes, ?),
+                last_practiced_at = CASE
+                    WHEN last_practiced_at IS NULL OR ? > last_practiced_at THEN ?
+                    ELSE last_practiced_at
+                END,
+                current_bpm = CASE
+                    WHEN ? IS NOT NULL AND current_bpm = 0 THEN ?
+                    ELSE current_bpm
+                END
+            WHERE id = ?
+            """,
+            (
+                agg["mins"],
+                agg["last_ts"],
+                agg["last_ts"],
+                latest_bpm_row["bpm"] if latest_bpm_row else None,
+                latest_bpm_row["bpm"] if latest_bpm_row else 0,
+                pid,
+            ),
+        )
+
+    # 3. 合并识谱答题记录（幂等去重）
+    for att in payload.get("quiz_attempts") or []:
+        if not isinstance(att, dict):
+            continue
+        a_uid = str(att.get("client_uid") or "").strip()
+        prompt_id = str(att.get("prompt_id") or "").strip()
+        if not a_uid or not prompt_id:
+            continue
+        midis = att.get("midi_notes", [])
+        midi_json = midis if isinstance(midis, str) else json.dumps(midis)
+        cur = conn.execute(
+            """
+            INSERT OR IGNORE INTO quiz_attempts (
+                client_uid, level, clef, key_sig, prompt_id, midi_notes,
+                note_label, correct, reaction_ms, input_source, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                a_uid,
+                max(1, min(5, int(att.get("level") or 1))),
+                str(att.get("clef") or "treble"),
+                str(att.get("key_sig") or "C"),
+                prompt_id,
+                midi_json,
+                str(att.get("note_label") or ""),
+                1 if att.get("correct") else 0,
+                max(50, min(60000, int(att.get("reaction_ms") or 1000))),
+                str(att.get("input_source") or "mobile"),
+                str(att.get("created_at") or now_iso()),
+            ),
+        )
+        if cur.rowcount > 0:
+            added_attempts += 1
+
+    return {
+        "summary": {
+            "added_pieces": added_pieces,
+            "updated_pieces": updated_pieces,
+            "added_logs": added_logs,
+            "added_attempts": added_attempts,
+        },
+        "snapshot": export_sync_snapshot(conn),
+    }
+

@@ -431,10 +431,91 @@ function setupSettingsDialog() {
   });
 }
 
+function setupMobileSyncDialog() {
+  const dialog = document.getElementById("mobile-sync-dialog");
+  const openBtn = document.getElementById("open-mobile-sync-btn");
+  const qrBox = document.getElementById("mobile-qr-box");
+  const qrLink = document.getElementById("mobile-qr-link");
+  const gdriveBtn = document.getElementById("desktop-gdrive-snap-btn");
+  const importBtn = document.getElementById("desktop-import-snap-btn");
+  const importInput = document.getElementById("desktop-import-snap-file");
+
+  const refreshFromServer = async () => {
+    const data = await api.get("/api/bootstrap");
+    if (!data.ok) return;
+    state.pieces = data.pieces || state.pieces;
+    state.calendar = data.calendar || state.calendar;
+    state.reminders = data.reminders || state.reminders;
+    state.quizStats = data.quiz_stats || state.quizStats;
+    state.scores = data.scores || state.scores;
+    quizMod.updateStats(state.quizStats);
+    memoryMod.setPieces(state.pieces);
+    libraryMod.hydrate({ scores: state.scores, pieces: state.pieces });
+    if (state.view === "overview") renderOverview();
+  };
+
+  openBtn.addEventListener("click", () => {
+    const url = state.network.mobile_url || `${window.location.origin}/mobile.html`;
+    qrLink.href = url;
+    qrLink.textContent = url;
+    if (window.qrcode) {
+      const qr = window.qrcode(0, "M");
+      qr.addData(url);
+      qr.make();
+      qrBox.innerHTML = qr.createSvgTag({ cellSize: 5, margin: 3 });
+    }
+    dialog.showModal();
+  });
+
+  dialog.querySelectorAll("[data-close-dialog]").forEach((b) =>
+    b.addEventListener("click", () => dialog.close())
+  );
+
+  gdriveBtn.addEventListener("click", async () => {
+    let dir = (state.settings.gdrive_sync_dir || "").trim();
+    if (!dir) {
+      const hint = state.gdriveCandidates[0] || "G:\\我的云端硬盘\\FP30X-Piano-Scores";
+      const entered = window.prompt("请输入本机 Google Drive 同步目录路径：", hint);
+      if (!entered) return;
+      dir = entered.trim();
+    }
+    const res = await api.post("/api/sync/gdrive-snapshot", { gdrive_sync_dir: dir });
+    if (res.ok) {
+      const s = res.summary || {};
+      await refreshFromServer();
+      showToast(`Drive 快照已双向同步（新增 ${s.added_attempts || 0} 题识谱、${s.added_logs || 0} 条打卡）`);
+    } else {
+      showToast(res.error || "同步失败", "error");
+    }
+  });
+
+  importBtn.addEventListener("click", () => importInput.click());
+  importInput.addEventListener("change", async () => {
+    const f = importInput.files?.[0];
+    if (!f) return;
+    try {
+      const parsed = JSON.parse(await f.text());
+      const res = await api.post("/api/sync/merge", parsed);
+      if (res.ok) {
+        const s = res.summary || {};
+        await refreshFromServer();
+        showToast(`快照导入合并完成：新增 ${s.added_attempts || 0} 题识谱、${s.added_logs || 0} 条打卡`);
+      } else {
+        showToast(res.error || "合并失败", "error");
+      }
+    } catch (err) {
+      showToast(`文件解析失败：${err.message}`, "error");
+    } finally {
+      importInput.value = "";
+    }
+  });
+}
+
 async function bootstrap() {
   keyboardView = new PianoKeyboardView(document.getElementById("piano-keyboard-mount"), midi);
   setupDockControls();
   setupSettingsDialog();
+  setupMobileSyncDialog();
 
   document.querySelectorAll("[data-nav-view]").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.navView));
