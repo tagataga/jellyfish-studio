@@ -1,0 +1,808 @@
+"""FP-30X Piano Studio 本地服务端（纯 Python 标准库，无第三方依赖）。"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import mimetypes
+import os
+import re
+import shutil
+import socket
+import sys
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+import db
+
+BASE_DIR = Path(__file__).resolve().parent
+WEB_DIR = BASE_DIR / "web"
+SAMPLES_DIR = WEB_DIR / "assets" / "samples"
+
+CATEGORY_FOLDER_MAP = {
+    "czerny849": "车尔尼 849",
+    "classical_mini": "古典小曲",
+    "annotated": "已标注",
+}
+
+MAX_PDF_BYTES = 60 * 1024 * 1024  # 60 MB
+
+
+def sanitize_filename(name: str, fallback: str = "score") -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", name.strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    return cleaned[:100] or fallback
+
+
+def detect_lan_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+    except OSError:
+        pass
+    try:
+        host_ip = socket.gethostbyname(socket.gethostname())
+        if host_ip and not host_ip.startswith("127."):
+            return host_ip
+    except OSError:
+        pass
+    return "127.0.0.1"
+
+
+def detect_gdrive_candidates() -> list[str]:
+    candidates: list[Path] = []
+    home = Path.home()
+    for drive in ("G:", "H:", "I:", "D:", "E:"):
+        for folder in ("我的云端硬盘", "My Drive"):
+            p = Path(f"{drive}\\{folder}")
+            if p.exists() and p.is_dir():
+                candidates.append(p / "FP30X-Piano-Scores")
+    for sub in ("Google Drive", "我的云端硬盘", "My Drive"):
+        p = home / sub
+        if p.exists() and p.is_dir():
+            candidates.append(p / "FP30X-Piano-Scores")
+    # 去重保持顺序
+    seen: set[str] = set()
+    result: list[str] = []
+    for p in candidates:
+        s = str(p)
+        if s not in seen:
+            seen.add(s)
+            result.append(s)
+    return result
+
+
+def scan_local_samples() -> list[dict[str, str]]:
+    if not SAMPLES_DIR.exists():
+        return []
+    found = []
+    for ext in ("*.mp3", "*.ogg", "*.wav", "*.flac"):
+        for p in sorted(SAMPLES_DIR.glob(ext)):
+            found.append(
+                {
+                    "name": p.stem,
+                    "filename": p.name,
+                    "url": f"/assets/samples/{quote(p.name)}",
+                }
+            )
+    return found
+
+
+class StudioRequestHandler(BaseHTTPRequestHandler):
+    server_version = "FP30XPianoStudio/1.0"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        # 仅记录 API 写操作或错误，保持终端整洁
+        if args and str(args[1]).startswith(("4", "5")):
+            super().log_message(format, *args)
+
+    def send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def send_error_json(self, message: str, status: int = HTTPStatus.BAD_REQUEST) -> None:
+        self.send_json({"ok": False, "error": message}, status=status)
+
+    def read_json_body(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length <= 0:
+            return {}
+        if length > 2 * 1024 * 1024:
+            raise ValueError("请求体过大")
+        raw = self.rfile.read(length)
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("请求体必须是 JSON 对象")
+        return data
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path.startswith("/api/"):
+            self.handle_api_get(path, parse_qs(parsed.query))
+            return
+
+        self.serve_static(path)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if not path.startswith("/api/"):
+            self.send_error_json("不支持的路径", HTTPStatus.NOT_FOUND)
+            return
+        self.handle_api_post(path, parse_qs(parsed.query))
+
+    def do_PUT(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path == "/api/settings":
+            try:
+                body = self.read_json_body()
+                with db.get_conn() as conn:
+                    settings = db.update_settings(conn, body)
+                self.send_json({"ok": True, "settings": settings})
+            except Exception as exc:
+                self.send_error_json(str(exc))
+            return
+        self.send_error_json("不支持的 PUT 路径", HTTPStatus.NOT_FOUND)
+
+    def do_PATCH(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path.startswith("/api/"):
+            self.handle_api_patch(path)
+            return
+        self.send_error_json("不支持的 PATCH 路径", HTTPStatus.NOT_FOUND)
+
+    def do_DELETE(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path.startswith("/api/"):
+            self.handle_api_delete(path)
+            return
+        self.send_error_json("不支持的 DELETE 路径", HTTPStatus.NOT_FOUND)
+
+    # ---------------- API GET ----------------
+    def handle_api_get(self, path: str, query: dict[str, list[str]]) -> None:
+        try:
+            if path == "/api/health":
+                self.send_json({"ok": True, "service": "fp30x-piano-studio"})
+                return
+
+            if path == "/api/bootstrap":
+                with db.get_conn() as conn:
+                    settings = db.get_settings(conn)
+                    remind_days = int(settings.get("review_remind_days", "10") or "10")
+                    data = {
+                        "ok": True,
+                        "settings": settings,
+                        "pieces": db.list_pieces(conn),
+                        "calendar": db.get_calendar_and_streak(conn),
+                        "reminders": db.get_review_reminders(conn, remind_days),
+                        "quiz_stats": db.get_quiz_stats(conn),
+                        "scores": db.list_scores(conn),
+                        "network": self.get_network_payload(),
+                        "gdrive_candidates": detect_gdrive_candidates(),
+                        "local_samples": scan_local_samples(),
+                    }
+                self.send_json(data)
+                return
+
+            if path == "/api/settings":
+                with db.get_conn() as conn:
+                    self.send_json(
+                        {
+                            "ok": True,
+                            "settings": db.get_settings(conn),
+                            "gdrive_candidates": detect_gdrive_candidates(),
+                        }
+                    )
+                return
+
+            if path == "/api/network-info":
+                self.send_json({"ok": True, **self.get_network_payload()})
+                return
+
+            if path == "/api/samples":
+                self.send_json({"ok": True, "samples": scan_local_samples()})
+                return
+
+            if path == "/api/pieces":
+                with db.get_conn() as conn:
+                    self.send_json({"ok": True, "pieces": db.list_pieces(conn)})
+                return
+
+            m_logs = re.fullmatch(r"/api/pieces/(\d+)/logs", path)
+            if m_logs:
+                piece_id = int(m_logs.group(1))
+                with db.get_conn() as conn:
+                    self.send_json({"ok": True, "logs": db.get_piece_logs(conn, piece_id)})
+                return
+
+            if path == "/api/calendar":
+                with db.get_conn() as conn:
+                    self.send_json({"ok": True, **db.get_calendar_and_streak(conn)})
+                return
+
+            if path == "/api/quiz/stats":
+                with db.get_conn() as conn:
+                    self.send_json({"ok": True, **db.get_quiz_stats(conn)})
+                return
+
+            if path == "/api/scores":
+                with db.get_conn() as conn:
+                    self.send_json({"ok": True, "scores": db.list_scores(conn)})
+                return
+
+            m_file = re.fullmatch(r"/api/scores/(\d+)/file", path)
+            if m_file:
+                score_id = int(m_file.group(1))
+                download = query.get("download", ["0"])[0] == "1"
+                self.serve_score_pdf(score_id, download=download)
+                return
+
+            self.send_error_json("接口不存在", HTTPStatus.NOT_FOUND)
+        except Exception as exc:
+            self.send_error_json(f"请求处理失败：{exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    # ---------------- API POST ----------------
+    def handle_api_post(self, path: str, query: dict[str, list[str]]) -> None:
+        try:
+            if path == "/api/pieces":
+                body = self.read_json_body()
+                title = str(body.get("title", "")).strip()
+                if not title:
+                    self.send_error_json("曲目名称不能为空")
+                    return
+                composer = str(body.get("composer", "")).strip()
+                category = str(body.get("category", "classical_mini")).strip()
+                if category not in ("czerny849", "classical_mini", "repertoire"):
+                    category = "classical_mini"
+                key_sig = str(body.get("key_signature", "C 大调")).strip() or "C 大调"
+                status = str(body.get("status", "new")).strip()
+                if status not in ("new", "hands_separate", "tempo_building", "mastered"):
+                    status = "new"
+                current_bpm = max(0, min(260, int(body.get("current_bpm", 0) or 0)))
+                target_bpm = max(30, min(260, int(body.get("target_bpm", 100) or 100)))
+                notes = str(body.get("notes", "")).strip()
+                last_measure = str(body.get("last_measure", "")).strip()
+                ts = db.now_iso()
+                with db.get_conn() as conn:
+                    cur = conn.execute(
+                        """
+                        INSERT INTO pieces (
+                            title, composer, category, key_signature, status,
+                            current_bpm, target_bpm, last_measure, notes, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            title,
+                            composer,
+                            category,
+                            key_sig,
+                            status,
+                            current_bpm,
+                            target_bpm,
+                            last_measure,
+                            notes,
+                            ts,
+                            ts,
+                        ),
+                    )
+                    piece_id = cur.lastrowid
+                    pieces = db.list_pieces(conn)
+                self.send_json({"ok": True, "id": piece_id, "pieces": pieces}, HTTPStatus.CREATED)
+                return
+
+            m_log = re.fullmatch(r"/api/pieces/(\d+)/logs", path)
+            if m_log:
+                piece_id = int(m_log.group(1))
+                body = self.read_json_body()
+                duration = max(1, min(360, int(body.get("duration_minutes", 10) or 10)))
+                bpm_raw = body.get("bpm")
+                bpm = max(20, min(260, int(bpm_raw))) if bpm_raw not in (None, "", 0, "0") else None
+                stopped_at = str(body.get("stopped_at", "")).strip()
+                memo = str(body.get("memo", "")).strip()
+                new_status = body.get("status")
+                practiced_on = str(body.get("practiced_on", db.today_str())).strip() or db.today_str()
+                ts = db.now_iso()
+
+                with db.get_conn() as conn:
+                    piece = conn.execute("SELECT * FROM pieces WHERE id = ?", (piece_id,)).fetchone()
+                    if not piece:
+                        self.send_error_json("曲目不存在", HTTPStatus.NOT_FOUND)
+                        return
+
+                    conn.execute(
+                        """
+                        INSERT INTO practice_logs (
+                            piece_id, log_type, duration_minutes, bpm,
+                            stopped_at, memo, practiced_on, created_at
+                        ) VALUES (?, 'piece', ?, ?, ?, ?, ?, ?)
+                        """,
+                        (piece_id, duration, bpm, stopped_at, memo, practiced_on, ts),
+                    )
+
+                    updated_bpm = bpm if bpm is not None else piece["current_bpm"]
+                    updated_measure = stopped_at if stopped_at else piece["last_measure"]
+                    updated_status = (
+                        new_status
+                        if new_status in ("new", "hands_separate", "tempo_building", "mastered")
+                        else piece["status"]
+                    )
+                    conn.execute(
+                        """
+                        UPDATE pieces
+                        SET current_bpm = ?,
+                            last_measure = ?,
+                            status = ?,
+                            total_minutes = total_minutes + ?,
+                            last_practiced_at = ?,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            updated_bpm,
+                            updated_measure,
+                            updated_status,
+                            duration,
+                            ts,
+                            ts,
+                            piece_id,
+                        ),
+                    )
+                    settings = db.get_settings(conn)
+                    remind_days = int(settings.get("review_remind_days", "10") or "10")
+                    payload = {
+                        "ok": True,
+                        "pieces": db.list_pieces(conn),
+                        "logs": db.get_piece_logs(conn, piece_id),
+                        "calendar": db.get_calendar_and_streak(conn),
+                        "reminders": db.get_review_reminders(conn, remind_days),
+                    }
+                self.send_json(payload, HTTPStatus.CREATED)
+                return
+
+            if path == "/api/quiz/attempt":
+                body = self.read_json_body()
+                level = max(1, min(5, int(body.get("level", 1) or 1)))
+                clef = str(body.get("clef", "treble"))
+                key_sig = str(body.get("key_sig", "C"))
+                prompt_id = str(body.get("prompt_id", "")).strip()
+                note_label = str(body.get("note_label", "")).strip()
+                midi_notes = body.get("midi_notes", [])
+                correct = 1 if body.get("correct") else 0
+                reaction_ms = max(50, min(60000, int(body.get("reaction_ms", 1000) or 1000)))
+                input_source = str(body.get("input_source", "virtual"))
+                if not prompt_id:
+                    self.send_error_json("缺少 prompt_id")
+                    return
+                with db.get_conn() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO quiz_attempts (
+                            level, clef, key_sig, prompt_id, midi_notes,
+                            note_label, correct, reaction_ms, input_source, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            level,
+                            clef,
+                            key_sig,
+                            prompt_id,
+                            json.dumps(midi_notes),
+                            note_label,
+                            correct,
+                            reaction_ms,
+                            input_source,
+                            db.now_iso(),
+                        ),
+                    )
+                    stats = db.get_quiz_stats(conn)
+                self.send_json({"ok": True, "quiz_stats": stats})
+                return
+
+            if path == "/api/quiz/session":
+                body = self.read_json_body()
+                duration = max(1, min(120, int(body.get("duration_minutes", 3) or 3)))
+                memo = str(body.get("memo", "识谱特训打卡")).strip()
+                with db.get_conn() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO practice_logs (
+                            piece_id, log_type, duration_minutes, bpm,
+                            stopped_at, memo, practiced_on, created_at
+                        ) VALUES (NULL, 'quiz', ?, NULL, '', ?, ?, ?)
+                        """,
+                        (duration, memo, db.today_str(), db.now_iso()),
+                    )
+                    cal = db.get_calendar_and_streak(conn)
+                self.send_json({"ok": True, "calendar": cal})
+                return
+
+            if path == "/api/quiz/reset":
+                with db.get_conn() as conn:
+                    conn.execute("DELETE FROM quiz_attempts")
+                    stats = db.get_quiz_stats(conn)
+                self.send_json({"ok": True, "quiz_stats": stats})
+                return
+
+            if path == "/api/scores/upload":
+                self.handle_score_upload(query)
+                return
+
+            if path == "/api/scores/sync-gdrive":
+                body = self.read_json_body()
+                self.handle_sync_gdrive(body)
+                return
+
+            if path == "/api/settings/test-gdrive":
+                body = self.read_json_body()
+                raw_dir = str(body.get("gdrive_sync_dir", "")).strip()
+                if not raw_dir:
+                    self.send_error_json("请先填写目标同步文件夹路径")
+                    return
+                target = Path(raw_dir)
+                try:
+                    target.mkdir(parents=True, exist_ok=True)
+                    probe = target / ".fp30x_write_test"
+                    probe.write_text("ok", encoding="utf-8")
+                    probe.unlink(missing_ok=True)
+                    self.send_json({"ok": True, "path": str(target), "message": "同步目录可正常读写"})
+                except Exception as exc:
+                    self.send_error_json(f"目录无法写入：{exc}")
+                return
+
+            self.send_error_json("POST 接口不存在", HTTPStatus.NOT_FOUND)
+        except Exception as exc:
+            self.send_error_json(f"提交失败：{exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    # ---------------- API PATCH ----------------
+    def handle_api_patch(self, path: str) -> None:
+        try:
+            m_piece = re.fullmatch(r"/api/pieces/(\d+)", path)
+            if m_piece:
+                piece_id = int(m_piece.group(1))
+                body = self.read_json_body()
+                allowed = {
+                    "title",
+                    "composer",
+                    "category",
+                    "key_signature",
+                    "status",
+                    "current_bpm",
+                    "target_bpm",
+                    "last_measure",
+                    "notes",
+                    "score_id",
+                }
+                sets = []
+                params: list[Any] = []
+                for k, v in body.items():
+                    if k in allowed:
+                        sets.append(f"{k} = ?")
+                        params.append(v)
+                if not sets:
+                    self.send_error_json("没有可更新的字段")
+                    return
+                sets.append("updated_at = ?")
+                params.append(db.now_iso())
+                params.append(piece_id)
+
+                with db.get_conn() as conn:
+                    conn.execute(f"UPDATE pieces SET {', '.join(sets)} WHERE id = ?", params)
+                    settings = db.get_settings(conn)
+                    remind_days = int(settings.get("review_remind_days", "10") or "10")
+                    self.send_json(
+                        {
+                            "ok": True,
+                            "pieces": db.list_pieces(conn),
+                            "reminders": db.get_review_reminders(conn, remind_days),
+                        }
+                    )
+                return
+
+            m_score = re.fullmatch(r"/api/scores/(\d+)", path)
+            if m_score:
+                score_id = int(m_score.group(1))
+                body = self.read_json_body()
+                sets = []
+                params = []
+                for field in ("title", "composer", "category", "page_count", "last_page", "piece_id"):
+                    if field in body:
+                        sets.append(f"{field} = ?")
+                        params.append(body[field])
+                if "bookmarks" in body and isinstance(body["bookmarks"], list):
+                    sets.append("bookmarks_json = ?")
+                    params.append(json.dumps(body["bookmarks"], ensure_ascii=False))
+                if not sets:
+                    self.send_error_json("没有可更新的乐谱字段")
+                    return
+                sets.append("updated_at = ?")
+                params.append(db.now_iso())
+                params.append(score_id)
+                with db.get_conn() as conn:
+                    conn.execute(f"UPDATE scores SET {', '.join(sets)} WHERE id = ?", params)
+                    self.send_json({"ok": True, "scores": db.list_scores(conn)})
+                return
+
+            self.send_error_json("PATCH 接口不存在", HTTPStatus.NOT_FOUND)
+        except Exception as exc:
+            self.send_error_json(f"更新失败：{exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    # ---------------- API DELETE ----------------
+    def handle_api_delete(self, path: str) -> None:
+        try:
+            m_piece = re.fullmatch(r"/api/pieces/(\d+)", path)
+            if m_piece:
+                piece_id = int(m_piece.group(1))
+                with db.get_conn() as conn:
+                    conn.execute("DELETE FROM pieces WHERE id = ?", (piece_id,))
+                    self.send_json({"ok": True, "pieces": db.list_pieces(conn)})
+                return
+
+            m_score = re.fullmatch(r"/api/scores/(\d+)", path)
+            if m_score:
+                score_id = int(m_score.group(1))
+                with db.get_conn() as conn:
+                    row = conn.execute("SELECT filename FROM scores WHERE id = ?", (score_id,)).fetchone()
+                    if row:
+                        pdf_path = db.SCORES_DIR / row["filename"]
+                        pdf_path.unlink(missing_ok=True)
+                    conn.execute("DELETE FROM scores WHERE id = ?", (score_id,))
+                    self.send_json({"ok": True, "scores": db.list_scores(conn)})
+                return
+
+            self.send_error_json("DELETE 接口不存在", HTTPStatus.NOT_FOUND)
+        except Exception as exc:
+            self.send_error_json(f"删除失败：{exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    # ---------------- Score Upload & Sync ----------------
+    def handle_score_upload(self, query: dict[str, list[str]]) -> None:
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length <= 0:
+            self.send_error_json("上传文件为空")
+            return
+        if length > MAX_PDF_BYTES:
+            self.send_error_json("单个 PDF 不能超过 60 MB")
+            return
+
+        raw_pdf = self.rfile.read(length)
+        if not raw_pdf.startswith(b"%PDF"):
+            self.send_error_json("文件不是有效的 PDF 格式")
+            return
+
+        orig_name = unquote(self.headers.get("X-Score-Filename", "") or query.get("filename", ["score.pdf"])[0])
+        title = unquote(self.headers.get("X-Score-Title", "") or query.get("title", [""])[0]).strip()
+        composer = unquote(self.headers.get("X-Score-Composer", "") or query.get("composer", [""])[0]).strip()
+        category = unquote(self.headers.get("X-Score-Category", "") or query.get("category", ["czerny849"])[0]).strip()
+        piece_id_raw = self.headers.get("X-Score-Piece-Id", "") or query.get("piece_id", [""])[0]
+        piece_id = int(piece_id_raw) if str(piece_id_raw).isdigit() else None
+
+        if category not in CATEGORY_FOLDER_MAP:
+            category = "czerny849"
+        if not title:
+            title = Path(orig_name).stem or "未命名古典乐谱"
+
+        digest = hashlib.sha1(raw_pdf[:4096] + str(length).encode() + db.now_iso().encode()).hexdigest()[:10]
+        safe_stem = sanitize_filename(Path(orig_name).stem, fallback="score")
+        stored_name = f"{digest}_{safe_stem}.pdf"
+        db.SCORES_DIR.mkdir(parents=True, exist_ok=True)
+        dest_path = db.SCORES_DIR / stored_name
+        dest_path.write_bytes(raw_pdf)
+
+        ts = db.now_iso()
+        with db.get_conn() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO scores (
+                    title, composer, category, filename, original_name,
+                    file_size, piece_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (title, composer, category, stored_name, orig_name, len(raw_pdf), piece_id, ts, ts),
+            )
+            score_id = cur.lastrowid
+            if piece_id:
+                conn.execute("UPDATE pieces SET score_id = ?, updated_at = ? WHERE id = ?", (score_id, ts, piece_id))
+            scores = db.list_scores(conn)
+        self.send_json({"ok": True, "id": score_id, "scores": scores}, HTTPStatus.CREATED)
+
+    def handle_sync_gdrive(self, body: dict[str, Any]) -> None:
+        score_ids = body.get("score_ids")  # 可选列表，为空则同步全部
+        override_dir = str(body.get("gdrive_sync_dir", "")).strip()
+
+        with db.get_conn() as conn:
+            settings = db.get_settings(conn)
+            target_str = override_dir or settings.get("gdrive_sync_dir", "").strip()
+            if not target_str:
+                self.send_error_json("请先在设置中配置本机 Google Drive 同步文件夹路径")
+                return
+            if override_dir:
+                db.update_settings(conn, {"gdrive_sync_dir": override_dir})
+
+            target_root = Path(target_str)
+            target_root.mkdir(parents=True, exist_ok=True)
+
+            all_scores = db.list_scores(conn)
+            if isinstance(score_ids, list) and score_ids:
+                id_set = {int(x) for x in score_ids if str(x).isdigit()}
+                selected = [s for s in all_scores if s["id"] in id_set]
+            else:
+                selected = all_scores
+
+            if not selected:
+                self.send_error_json("当前没有可同步的 PDF 乐谱，请先导入乐谱")
+                return
+
+            synced_files = []
+            ts = db.now_iso()
+            for score in selected:
+                src = db.SCORES_DIR / score["filename"]
+                if not src.exists():
+                    continue
+                # 若含书签批注且用户希望归入「已标注」，也保留主分类并额外放到对应目录
+                folder_name = CATEGORY_FOLDER_MAP.get(score["category"], "古典小曲")
+                sub_dir = target_root / folder_name
+                sub_dir.mkdir(parents=True, exist_ok=True)
+
+                prefix = f"{score['composer']} - " if score.get("composer") else ""
+                clean_name = sanitize_filename(f"{prefix}{score['title']}", fallback=f"score_{score['id']}") + ".pdf"
+                dest = sub_dir / clean_name
+                shutil.copy2(src, dest)
+
+                # 若有难点标记且主分类不是 annotated，额外同步一份到「已标注」方便 iPad 集中复习
+                if score.get("bookmarks") and score["category"] != "annotated":
+                    ann_dir = target_root / CATEGORY_FOLDER_MAP["annotated"]
+                    ann_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, ann_dir / clean_name)
+
+                conn.execute(
+                    "UPDATE scores SET synced_at = ?, synced_path = ?, updated_at = ? WHERE id = ?",
+                    (ts, str(dest), ts, score["id"]),
+                )
+                synced_files.append({"id": score["id"], "title": score["title"], "dest": str(dest)})
+
+            # 同步生成 iPad 端可读的批注与难点页码索引
+            index_lines = [
+                "# FP-30X 古典乐谱同步清单（供 iPad 看谱对照）",
+                "",
+                f"最近同步时间：{ts}",
+                "",
+            ]
+            for score in all_scores:
+                folder = CATEGORY_FOLDER_MAP.get(score["category"], "古典小曲")
+                index_lines.append(f"## [{folder}] {score['title']}")
+                if score.get("composer"):
+                    index_lines.append(f"- 作曲家：{score['composer']}")
+                index_lines.append(f"- 上次阅读页码：第 {score.get('last_page', 1)} 页")
+                bms = score.get("bookmarks") or []
+                if bms:
+                    index_lines.append("- 难点页码标记：")
+                    for bm in bms:
+                        index_lines.append(f"  - 第 {bm.get('page', '?')} 页：{bm.get('label', '难点标记')}")
+                index_lines.append("")
+            (target_root / "iPad看谱批注清单.md").write_text("\n".join(index_lines), encoding="utf-8")
+
+            updated_scores = db.list_scores(conn)
+
+        self.send_json(
+            {
+                "ok": True,
+                "synced_count": len(synced_files),
+                "target_root": str(target_root),
+                "synced_files": synced_files,
+                "scores": updated_scores,
+            }
+        )
+
+    def serve_score_pdf(self, score_id: int, download: bool = False) -> None:
+        with db.get_conn() as conn:
+            row = conn.execute("SELECT * FROM scores WHERE id = ?", (score_id,)).fetchone()
+        if not row:
+            self.send_error_json("乐谱不存在", HTTPStatus.NOT_FOUND)
+            return
+        file_path = db.SCORES_DIR / row["filename"]
+        if not file_path.exists():
+            self.send_error_json("PDF 文件已丢失", HTTPStatus.NOT_FOUND)
+            return
+
+        data = file_path.read_bytes()
+        disp_name = sanitize_filename(row["title"], fallback="score") + ".pdf"
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/pdf")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Accept-Ranges", "bytes")
+        disp_type = "attachment" if download else "inline"
+        self.send_header(
+            "Content-Disposition",
+            f"{disp_type}; filename=\"score.pdf\"; filename*=UTF-8''{quote(disp_name)}",
+        )
+        self.end_headers()
+        self.wfile.write(data)
+
+    def get_network_payload(self) -> dict[str, Any]:
+        lan_ip = detect_lan_ip()
+        port = self.server.server_address[1]
+        return {
+            "lan_ip": lan_ip,
+            "port": port,
+            "studio_url": f"http://127.0.0.1:{port}",
+            "ipad_url": f"http://{lan_ip}:{port}/ipad.html",
+        }
+
+    # ---------------- Static Files ----------------
+    def serve_static(self, req_path: str) -> None:
+        rel = req_path.lstrip("/")
+        if not rel or rel.endswith("/"):
+            rel = rel + "index.html"
+        target = (WEB_DIR / rel).resolve()
+        try:
+            target.relative_to(WEB_DIR.resolve())
+        except ValueError:
+            self.send_error(HTTPStatus.FORBIDDEN, "Forbidden")
+            return
+
+        if not target.exists() or not target.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
+            return
+
+        ctype, _ = mimetypes.guess_type(str(target))
+        if target.suffix in (".js", ".mjs"):
+            ctype = "application/javascript; charset=utf-8"
+        elif target.suffix == ".css":
+            ctype = "text/css; charset=utf-8"
+        elif target.suffix == ".html":
+            ctype = "text/html; charset=utf-8"
+        elif target.suffix == ".svg":
+            ctype = "image/svg+xml"
+        elif not ctype:
+            ctype = "application/octet-stream"
+
+        content = target.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(content)))
+        if "/vendor/" in req_path:
+            self.send_header("Cache-Control", "public, max-age=86400")
+        else:
+            self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(content)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="FP-30X Piano Studio 本地服务端")
+    parser.add_argument("--host", default="0.0.0.0", help="监听地址，默认 0.0.0.0（支持局域网 iPad 访问）")
+    parser.add_argument("--port", type=int, default=8765, help="监听端口，默认 8765")
+    args = parser.parse_args()
+
+    db.init_db()
+    lan_ip = detect_lan_ip()
+    httpd = ThreadingHTTPServer((args.host, args.port), StudioRequestHandler)
+    print(f"[FP-30X Studio] 本地工作台：http://127.0.0.1:{args.port}", flush=True)
+    print(f"[FP-30X Studio] iPad 伴侣页：http://{lan_ip}:{args.port}/ipad.html", flush=True)
+    print("[FP-30X Studio] 按 Ctrl+C 停止服务。", flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n[FP-30X Studio] 服务已停止。", flush=True)
+    finally:
+        httpd.server_close()
+
+
+if __name__ == "__main__":
+    main()

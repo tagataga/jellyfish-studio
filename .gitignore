@@ -1,0 +1,21 @@
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+
+# 本地个人数据与导入的 PDF 乐谱（隐私/大体积文件不入库）
+data/
+*.db
+*.db-journal
+*.db-wal
+
+# 可选用户自备钢琴采样音频（体积较大，不提交到 Git）
+web/assets/samples/
+
+# 系统与编辑器杂项
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

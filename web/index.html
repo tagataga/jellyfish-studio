@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>FP-30X Piano Studio · 古典练琴与识谱工作室</title>
+  <link rel="stylesheet" href="/css/studio.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__inner">
+      <div class="brand">
+        <span class="brand__title">FP-30X Studio</span>
+      </div>
+
+      <nav class="main-nav" aria-label="主工作区导航">
+        <button type="button" class="nav-link is-active" data-nav-view="overview">今日概览</button>
+        <button type="button" class="nav-link" data-nav-view="quiz">识谱特训</button>
+        <button type="button" class="nav-link" data-nav-view="memory">练琴手账</button>
+        <button type="button" class="nav-link" data-nav-view="library">乐谱与同步</button>
+      </nav>
+
+      <div class="topbar__right">
+        <span class="midi-status" id="midi-status-text">正在探测 MIDI 设备...</span>
+        <button type="button" class="btn btn-subtle btn-sm" id="open-settings-btn">设置</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace-main">
+    <div id="view-overview" data-view-panel="overview"></div>
+    <div id="view-quiz" data-view-panel="quiz" hidden></div>
+    <div id="view-memory" data-view-panel="memory" hidden></div>
+    <div id="view-library" data-view-panel="library" hidden></div>
+  </main>
+
+  <section class="piano-dock" id="piano-dock" aria-label="88 键交互钢琴条">
+    <div class="piano-dock__bar">
+      <div class="dock-left">
+        <strong class="dock-note tabular" id="dock-note-readout">88 键就绪（电脑键 Z–M / Q–P 或鼠标直弹）</strong>
+        <span class="dock-pedal" id="dock-pedal-readout">延音踏板：抬起</span>
+      </div>
+
+      <div class="dock-controls">
+        <label class="dock-select-wrap">
+          <span>音色</span>
+          <select id="dock-audio-profile" class="field-input field-input--xs">
+            <option value="grand_warm">温润三角琴</option>
+            <option value="upright_intimate">柔和立式琴房</option>
+            <option value="bright_concert">明亮音乐厅</option>
+            <option value="custom_samples">本地采样包</option>
+          </select>
+        </label>
+
+        <div class="dock-octave-group">
+          <button type="button" class="btn btn-subtle btn-xs" id="dock-oct-minus" title="降低八度（快捷键 [）">−8度</button>
+          <span class="tabular dock-oct-label" id="dock-oct-readout">键盘 C3–E5</span>
+          <button type="button" class="btn btn-subtle btn-xs" id="dock-oct-plus" title="升高八度（快捷键 ]）">+8度</button>
+        </div>
+
+        <label class="toggle-inline">
+          <input type="checkbox" id="dock-keyhints-toggle" checked />
+          <span>键位提示</span>
+        </label>
+
+        <label class="dock-vol-wrap">
+          <span>音量</span>
+          <input type="range" id="dock-volume" min="0" max="1" step="0.02" value="0.78" />
+        </label>
+
+        <button type="button" class="btn btn-subtle btn-xs" id="dock-stop-demo" hidden>停止示范</button>
+        <button type="button" class="link-btn" id="dock-collapse-btn">收起琴条</button>
+      </div>
+    </div>
+
+    <div class="piano-scroller">
+      <div class="piano-mount" id="piano-keyboard-mount"></div>
+    </div>
+  </section>
+
+  <!-- 全局设置弹窗 -->
+  <dialog class="studio-dialog" id="settings-dialog">
+    <form method="dialog" id="settings-form" class="dialog-form">
+      <div class="dialog-head">
+        <h3>工作室与同步设置</h3>
+        <button type="button" class="icon-close" data-close-dialog aria-label="关闭">×</button>
+      </div>
+
+      <div class="form-grid">
+        <label class="form-field form-field--full">
+          <span>Google Drive 本机同步文件夹路径（同步后 iPad 端自动收到）</span>
+          <div class="input-with-btn">
+            <input name="gdrive_sync_dir" class="field-input" placeholder="例如：G:\我的云端硬盘\FP30X-Piano-Scores" />
+            <button type="button" class="btn btn-subtle" id="settings-test-gdrive">测试写入</button>
+          </div>
+        </label>
+        <div class="form-field form-field--full" id="settings-gdrive-candidates"></div>
+
+        <label class="form-field">
+          <span>防手生复习提醒天数</span>
+          <input name="review_remind_days" type="number" min="1" max="90" class="field-input" value="10" />
+        </label>
+
+        <label class="form-field">
+          <span>PDF 免抬手翻页触发琴键</span>
+          <select name="page_turn_midi_note" class="field-input">
+            <option value="21">A0（FP-30X 最低音，推荐）</option>
+            <option value="108">C8（FP-30X 最高音）</option>
+          </select>
+        </label>
+
+        <label class="toggle-inline form-field--full">
+          <input type="checkbox" name="page_turn_pedal_double_tap" checked />
+          <span>阅读 PDF 时，快速双击延音踏板（CC64）自动翻下一页</span>
+        </label>
+      </div>
+
+      <div class="dialog-note">
+        <strong>本地真实钢琴采样扩展口：</strong>如需替换合成音色，可将 MP3/OGG 采样文件（按音名如 <code>C3.mp3</code>、<code>F#4.mp3</code> 命名）放入 <code>web/assets/samples/</code>，再在底部音色下拉中选择「本地采样包」即可热插拔。
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-subtle" data-close-dialog>取消</button>
+        <button type="submit" class="btn btn-primary">保存设置</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast-host" id="toast-host" aria-live="polite"></div>
+
+  <script src="/vendor/pdfjs/pdf.min.js"></script>
+  <script src="/vendor/qrcode.min.js"></script>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

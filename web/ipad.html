@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <title>FP-30X iPad 伴侣谱库</title>
+  <style>
+    :root {
+      --bg: #0f1012;
+      --surface: #181a1f;
+      --border: rgba(241, 237, 228, 0.12);
+      --text: #f2ede4;
+      --muted: #a69f93;
+      --accent: #d1a158;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+      font-size: 16px;
+      line-height: 1.5;
+      padding: 20px clamp(16px, 4vw, 32px) 48px;
+    }
+    header {
+      max-width: 820px;
+      margin: 0 auto 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-family: Georgia, "Songti SC", serif;
+      font-size: 1.5rem;
+      font-weight: 600;
+    }
+    p.sub { margin: 0; color: var(--muted); font-size: 0.9375rem; }
+    main { max-width: 820px; margin: 0 auto; display: grid; gap: 12px; }
+    .score-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+    }
+    .score-title { font-size: 1.05rem; font-weight: 600; display: block; }
+    .score-meta { color: var(--muted); font-size: 0.875rem; margin-top: 4px; }
+    .bm-list { margin-top: 8px; color: var(--accent); font-size: 0.875rem; }
+    .actions { display: flex; gap: 10px; }
+    a.btn {
+      text-decoration: none;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 0.9375rem;
+      font-weight: 500;
+    }
+    a.btn-primary { background: var(--accent); color: #161411; }
+    a.btn-subtle { border: 1px solid var(--border); color: var(--text); }
+    .empty { color: var(--muted); padding: 28px 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>FP-30X iPad 伴侣谱库</h1>
+    <p class="sub">点击「在线看谱」直接在 Safari 打开，或点「下载 PDF」导入 forScore / Piascore / 图书。</p>
+  </header>
+  <main id="ipad-list">
+    <p class="empty">正在读取电脑端谱库...</p>
+  </main>
+  <script>
+    const CAT = { czerny849: "车尔尼 849", classical_mini: "古典小曲", annotated: "已标注" };
+    fetch("/api/scores")
+      .then((r) => r.json())
+      .then((data) => {
+        const list = document.getElementById("ipad-list");
+        const scores = data.scores || [];
+        if (scores.length === 0) {
+          list.innerHTML = '<p class="empty">电脑端谱库还没有导入 PDF，先在电脑端「乐谱与同步」导入即可在此出现。</p>';
+          return;
+        }
+        list.innerHTML = scores
+          .map((s) => {
+            const bms = (s.bookmarks || [])
+              .map((b) => `P.${b.page} ${b.label}`)
+              .join(" / ");
+            return `
+              <article class="score-card">
+                <div>
+                  <span class="score-title">${s.title}</span>
+                  <div class="score-meta">${CAT[s.category] || "乐谱"}${s.composer ? " · " + s.composer : ""} · 上次看到第 ${s.last_page || 1} 页</div>
+                  ${bms ? `<div class="bm-list">难点标记：${bms}</div>` : ""}
+                </div>
+                <div class="actions">
+                  <a class="btn btn-primary" href="/api/scores/${s.id}/file" target="_blank" rel="noopener">在线看谱</a>
+                  <a class="btn btn-subtle" href="/api/scores/${s.id}/file?download=1">下载 PDF</a>
+                </div>
+              </article>
+            `;
+          })
+          .join("");
+      })
+      .catch(() => {
+        document.getElementById("ipad-list").innerHTML = '<p class="empty">无法连接到电脑端服务，请确认在同一局域网下。</p>';
+      });
+  </script>
+</body>
+</html>

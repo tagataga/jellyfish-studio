@@ -1,0 +1,523 @@
+/**
+ * FP-30X Piano Studio 主应用入口
+ * - 统一调度首屏概览、识谱特训、练琴手账、PDF 谱库、88 键琴条与全局设置
+ */
+
+import { PianoAudioEngine, midiToNoteName } from "./audio-engine.js";
+import { MidiBridge, DEMO_PERFORMANCES } from "./midi-bridge.js";
+import { PianoKeyboardView } from "./piano-keyboard.js";
+import { QuizModule } from "./quiz-module.js";
+import { MemoryModule } from "./memory-module.js";
+import { LibraryModule } from "./library-module.js";
+
+const api = {
+  async get(url) {
+    const res = await fetch(url, { cache: "no-store" });
+    return res.json();
+  },
+  async post(url, body) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+    return res.json();
+  },
+  async put(url, body) {
+    const res = await fetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+    return res.json();
+  },
+  async patch(url, body) {
+    const res = await fetch(url, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+    return res.json();
+  },
+  async del(url) {
+    const res = await fetch(url, { method: "DELETE" });
+    return res.json();
+  },
+};
+
+const state = {
+  view: "overview", // overview | quiz | memory | library
+  settings: {},
+  pieces: [],
+  calendar: { calendar: [], streak_days: 0, today_minutes: 0, today_quiz_attempts: 0 },
+  reminders: [],
+  quizStats: {},
+  scores: [],
+  network: {},
+  gdriveCandidates: [],
+  localSamples: [],
+};
+
+const audio = new PianoAudioEngine();
+const midi = new MidiBridge(audio);
+let keyboardView = null;
+let quizMod = null;
+let memoryMod = null;
+let libraryMod = null;
+
+function showToast(msg, kind = "normal") {
+  const host = document.getElementById("toast-host");
+  if (!host || !msg) return;
+  const item = document.createElement("div");
+  item.className = `toast toast--${kind}`;
+  item.textContent = msg;
+  host.appendChild(item);
+  setTimeout(() => {
+    item.classList.add("is-leaving");
+    setTimeout(() => item.remove(), 220);
+  }, 2600);
+}
+
+function switchView(nextView) {
+  state.view = nextView;
+  document.querySelectorAll("[data-nav-view]").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.navView === nextView);
+  });
+  document.querySelectorAll("[data-view-panel]").forEach((panel) => {
+    panel.hidden = panel.dataset.viewPanel !== nextView;
+  });
+  quizMod?.setActiveView(nextView === "quiz");
+  libraryMod?.setActiveView(nextView === "library");
+  if (nextView === "overview") {
+    renderOverview();
+  }
+}
+
+function renderOverview() {
+  const root = document.getElementById("view-overview");
+  if (!root) return;
+
+  const activePieces = state.pieces
+    .filter((p) => p.status === "hands_separate" || p.status === "tempo_building")
+    .slice(0, 4);
+  const recentPieces =
+    activePieces.length > 0
+      ? activePieces
+      : state.pieces.filter((p) => p.category === "czerny849").slice(0, 4);
+
+  const calDays = state.calendar?.calendar || [];
+  const streak = state.calendar?.streak_days || 0;
+  const todayMin = state.calendar?.today_minutes || 0;
+  const todayQuiz = state.calendar?.today_quiz_attempts || 0;
+  const bassStat = state.quizStats?.by_clef?.bass;
+  const weakest = (state.quizStats?.weakest || []).slice(0, 4);
+
+  root.innerHTML = `
+    <div class="overview-grid">
+      <section class="overview-primary">
+        <div class="section-head">
+          <div>
+            <h1>今日练琴工作台</h1>
+            <p class="section-sub">先花 3 分钟唤醒识谱反应，再接着上次停下的小节打磨 849 与古典小曲。</p>
+          </div>
+          <button type="button" class="btn btn-primary" id="ov-go-quiz">开始 3 分钟识谱特训</button>
+        </div>
+
+        <div class="kpi-row">
+          <div class="kpi-item">
+            <span class="kpi-label">连续打卡</span>
+            <strong class="kpi-value tabular">${streak} 天</strong>
+          </div>
+          <div class="kpi-item">
+            <span class="kpi-label">今日练习</span>
+            <strong class="kpi-value tabular">${todayMin} 分钟</strong>
+          </div>
+          <div class="kpi-item">
+            <span class="kpi-label">今日识谱题量</span>
+            <strong class="kpi-value tabular">${todayQuiz} 题</strong>
+          </div>
+          <div class="kpi-item">
+            <span class="kpi-label">低音谱表均速</span>
+            <strong class="kpi-value tabular">${bassStat ? `${bassStat.avg_ms} ms` : "待测试"}</strong>
+          </div>
+        </div>
+
+        ${
+          state.reminders.length > 0
+            ? `
+          <div class="panel-block reminder-block">
+            <div class="panel-head">
+              <h2>防手生温习提醒</h2>
+              <span class="muted-note">这些已掌握曲目有一阵没碰了，花 2 分钟过一遍手感</span>
+            </div>
+            <div class="reminder-list">
+              ${state.reminders
+                .map(
+                  (r) => `
+                <button type="button" class="reminder-row" data-jump-piece="${r.id}">
+                  <strong>${r.title}</strong>
+                  <span class="tabular">${r.days_ago} 天未练 · 稳态 ${r.current_bpm || r.target_bpm} BPM</span>
+                </button>`
+                )
+                .join("")}
+            </div>
+          </div>`
+            : ""
+        }
+
+        <div class="panel-block">
+          <div class="panel-head">
+            <h2>当前在练与车尔尼 849 进度</h2>
+            <button type="button" class="link-btn" id="ov-go-memory">进入完整手账</button>
+          </div>
+          <div class="overview-piece-list">
+            ${recentPieces
+              .map((p) => {
+                const pct = p.target_bpm ? Math.min(100, Math.round((p.current_bpm / p.target_bpm) * 100)) : 0;
+                return `
+                  <button type="button" class="ov-piece-row" data-jump-piece="${p.id}">
+                    <div class="ov-piece-row__main">
+                      <strong>${p.title}</strong>
+                      <span class="muted-note">${p.key_signature}${p.last_measure ? ` · 上次停在 ${p.last_measure}` : ""}</span>
+                    </div>
+                    <div class="ov-piece-row__right">
+                      <span class="tabular">${p.current_bpm || 0} / ${p.target_bpm} BPM</span>
+                      <div class="mini-bar"><div class="mini-bar__fill" style="width:${pct}%"></div></div>
+                    </div>
+                  </button>
+                `;
+              })
+              .join("")}
+          </div>
+        </div>
+
+        <div class="panel-block">
+          <div class="panel-head">
+            <h2>近 12 周练琴打卡日历</h2>
+            <span class="muted-note">练曲与识谱特训自动计入</span>
+          </div>
+          <div class="calendar-grid">
+            ${calDays
+              .map((d) => {
+                const lvl = d.minutes === 0 ? 0 : d.minutes < 10 ? 1 : d.minutes < 25 ? 2 : 3;
+                return `<span class="cal-cell cal-cell--${lvl}" title="${d.date}：${d.minutes} 分钟"></span>`;
+              })
+              .join("")}
+          </div>
+        </div>
+      </section>
+
+      <aside class="overview-aside">
+        <div class="panel-block">
+          <div class="panel-head">
+            <h3>识谱薄弱音位聚焦</h3>
+            <button type="button" class="link-btn" id="ov-go-weak-quiz">定向刷题</button>
+          </div>
+          ${
+            weakest.length === 0
+              ? `<p class="empty-hint">还没开始识谱测验。现在即使不在家，也能用电脑键盘（Z–M / Q–P）或底部 88 键立即练习。</p>`
+              : weakest
+                  .map(
+                    (w) => `
+                  <div class="weak-row">
+                    <span class="weak-row__label">${w.note_label}</span>
+                    <span class="weak-row__meta tabular">${w.avg_ms} ms · ${w.accuracy}%</span>
+                  </div>`
+                  )
+                  .join("")
+          }
+        </div>
+
+        <div class="panel-block">
+          <div class="panel-head">
+            <h3>离线示范与音色试听</h3>
+          </div>
+          <p class="panel-note">播放内置模拟 MIDI 演奏，体验真实力度波动与 88 键动态联动。</p>
+          <div class="demo-list">
+            ${Object.entries(DEMO_PERFORMANCES)
+              .map(
+                ([k, d]) => `
+                <button type="button" class="demo-row" data-play-demo="${k}">
+                  <span>${d.name}</span>
+                  <span class="tabular">${d.bpm} BPM</span>
+                </button>`
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div class="panel-block">
+          <div class="panel-head">
+            <h3>乐谱库与 iPad 同步</h3>
+            <button type="button" class="link-btn" id="ov-go-library">打开乐谱台</button>
+          </div>
+          <p class="panel-note">
+            当前谱库共 <strong class="tabular">${state.scores.length}</strong> 本 PDF。支持 A0 最低音与踏板免抬手翻页、一键归档到 Google Drive，或局域网扫码直传 iPad。
+          </p>
+        </div>
+      </aside>
+    </div>
+  `;
+
+  root.querySelector("#ov-go-quiz")?.addEventListener("click", () => switchView("quiz"));
+  root.querySelector("#ov-go-weak-quiz")?.addEventListener("click", () => switchView("quiz"));
+  root.querySelector("#ov-go-memory")?.addEventListener("click", () => switchView("memory"));
+  root.querySelector("#ov-go-library")?.addEventListener("click", () => switchView("library"));
+
+  root.querySelectorAll("[data-jump-piece]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      switchView("memory");
+      memoryMod.selectPieceById(Number(btn.dataset.jumpPiece));
+    });
+  });
+
+  root.querySelectorAll("[data-play-demo]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.playDemo;
+      if (midi.demoPlayingKey === key) {
+        midi.stopDemo();
+      } else {
+        midi.playDemo(key);
+      }
+    });
+  });
+}
+
+function setupDockControls() {
+  const dock = document.getElementById("piano-dock");
+  const toggleBtn = document.getElementById("dock-collapse-btn");
+  const profileSelect = document.getElementById("dock-audio-profile");
+  const octaveMinus = document.getElementById("dock-oct-minus");
+  const octavePlus = document.getElementById("dock-oct-plus");
+  const octaveReadout = document.getElementById("dock-oct-readout");
+  const keyHintsToggle = document.getElementById("dock-keyhints-toggle");
+  const stopDemoBtn = document.getElementById("dock-stop-demo");
+  const volumeSlider = document.getElementById("dock-volume");
+  const noteReadout = document.getElementById("dock-note-readout");
+  const pedalReadout = document.getElementById("dock-pedal-readout");
+
+  toggleBtn.addEventListener("click", () => {
+    const collapsed = dock.classList.toggle("is-collapsed");
+    toggleBtn.textContent = collapsed ? "展开 88 键琴条" : "收起琴条";
+  });
+
+  profileSelect.addEventListener("change", async () => {
+    const val = profileSelect.value;
+    if (val === "custom_samples" && !audio.samplesLoaded) {
+      if (state.localSamples.length === 0) {
+        showToast("尚未在 web/assets/samples/ 放入采样音频，已保持合成音色", "error");
+        profileSelect.value = audio.profile;
+        return;
+      }
+      const n = await audio.loadLocalSamples(state.localSamples);
+      showToast(`已加载 ${n} 个本地真实采样音频`);
+    }
+    audio.setProfile(val);
+    api.put("/api/settings", { audio_profile: val }).catch(() => {});
+  });
+
+  const updateOctaveLabel = () => {
+    const base = 3 + midi.octaveOffset;
+    octaveReadout.textContent = `键盘 C${base}–E${base + 2}`;
+  };
+
+  octaveMinus.addEventListener("click", () => {
+    midi.setOctaveOffset(midi.octaveOffset - 1);
+    updateOctaveLabel();
+  });
+  octavePlus.addEventListener("click", () => {
+    midi.setOctaveOffset(midi.octaveOffset + 1);
+    updateOctaveLabel();
+  });
+  updateOctaveLabel();
+
+  keyHintsToggle.addEventListener("change", () => {
+    keyboardView.setShowKeyHints(keyHintsToggle.checked);
+  });
+
+  volumeSlider.addEventListener("input", () => {
+    audio.setVolume(Number(volumeSlider.value));
+  });
+
+  stopDemoBtn.addEventListener("click", () => midi.stopDemo());
+
+  midi.on("noteon", ({ midi: m, velocity }) => {
+    noteReadout.textContent = `${midiToNoteName(m)} · 力度 ${Math.round(velocity * 127)}`;
+  });
+
+  midi.on("pedal", ({ down }) => {
+    pedalReadout.textContent = down ? "延音踏板：踩下" : "延音踏板：抬起";
+    pedalReadout.classList.toggle("is-pedal-down", down);
+  });
+
+  midi.on("demoState", ({ playing, name }) => {
+    stopDemoBtn.hidden = !playing;
+    if (playing) showToast(`正在示范演奏：${name}`);
+  });
+
+  midi.on("status", ({ connected, message }) => {
+    const pill = document.getElementById("midi-status-text");
+    if (pill) {
+      pill.textContent = message;
+      pill.classList.toggle("is-connected", connected);
+    }
+    updateOctaveLabel();
+  });
+}
+
+function setupSettingsDialog() {
+  const dialog = document.getElementById("settings-dialog");
+  const openBtn = document.getElementById("open-settings-btn");
+  const form = document.getElementById("settings-form");
+  const testBtn = document.getElementById("settings-test-gdrive");
+  const candidatesWrap = document.getElementById("settings-gdrive-candidates");
+
+  const populate = () => {
+    form.elements.gdrive_sync_dir.value = state.settings.gdrive_sync_dir || "";
+    form.elements.review_remind_days.value = state.settings.review_remind_days || "10";
+    form.elements.page_turn_midi_note.value = state.settings.page_turn_midi_note || "21";
+    form.elements.page_turn_pedal_double_tap.checked = String(state.settings.page_turn_pedal_double_tap) === "1";
+
+    if (state.gdriveCandidates.length > 0) {
+      candidatesWrap.innerHTML =
+        `<span class="muted-note">自动探测到的 Google Drive 候选路径：</span>` +
+        state.gdriveCandidates
+          .map((c) => `<button type="button" class="link-btn candidate-path" data-fill-dir="${c}">${c}</button>`)
+          .join("");
+      candidatesWrap.querySelectorAll("[data-fill-dir]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          form.elements.gdrive_sync_dir.value = btn.dataset.fillDir;
+        });
+      });
+    } else {
+      candidatesWrap.innerHTML = `<span class="muted-note">未自动探测到 Google Drive 挂载盘，可手动粘贴目标同步文件夹路径。</span>`;
+    }
+  };
+
+  openBtn.addEventListener("click", () => {
+    populate();
+    dialog.showModal();
+  });
+
+  dialog.querySelectorAll("[data-close-dialog]").forEach((b) =>
+    b.addEventListener("click", () => dialog.close())
+  );
+
+  testBtn.addEventListener("click", async () => {
+    const dir = form.elements.gdrive_sync_dir.value.trim();
+    const res = await api.post("/api/settings/test-gdrive", { gdrive_sync_dir: dir });
+    if (res.ok) {
+      showToast(res.message);
+    } else {
+      showToast(res.error || "目录校验失败", "error");
+    }
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      gdrive_sync_dir: form.elements.gdrive_sync_dir.value.trim(),
+      review_remind_days: String(form.elements.review_remind_days.value || "10"),
+      page_turn_midi_note: String(form.elements.page_turn_midi_note.value || "21"),
+      page_turn_pedal_double_tap: form.elements.page_turn_pedal_double_tap.checked ? "1" : "0",
+    };
+    const res = await api.put("/api/settings", payload);
+    if (res.ok) {
+      state.settings = res.settings;
+      libraryMod.hydrate({ settings: state.settings });
+      dialog.close();
+      showToast("工作室设置已保存");
+    }
+  });
+}
+
+async function bootstrap() {
+  keyboardView = new PianoKeyboardView(document.getElementById("piano-keyboard-mount"), midi);
+  setupDockControls();
+  setupSettingsDialog();
+
+  document.querySelectorAll("[data-nav-view]").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.navView));
+  });
+
+  quizMod = new QuizModule({
+    rootEl: document.getElementById("view-quiz"),
+    midiBridge: midi,
+    keyboardView,
+    audioEngine: audio,
+    api,
+    onStatsUpdated: (quizStats, calendar) => {
+      if (quizStats) state.quizStats = quizStats;
+      if (calendar) state.calendar = calendar;
+    },
+  });
+
+  memoryMod = new MemoryModule({
+    rootEl: document.getElementById("view-memory"),
+    api,
+    onDataChanged: ({ pieces, calendar, reminders, toast, toastKind }) => {
+      if (pieces) {
+        state.pieces = pieces;
+        libraryMod.hydrate({ pieces });
+      }
+      if (calendar) state.calendar = calendar;
+      if (reminders) state.reminders = reminders;
+      if (toast) showToast(toast, toastKind);
+    },
+    onOpenScore: (scoreId) => {
+      switchView("library");
+      libraryMod.openScoreById(scoreId);
+    },
+  });
+
+  libraryMod = new LibraryModule({
+    rootEl: document.getElementById("view-library"),
+    midiBridge: midi,
+    api,
+    onDataChanged: ({ scores, settings, toast, toastKind }) => {
+      if (scores) state.scores = scores;
+      if (settings) state.settings = settings;
+      if (toast) showToast(toast, toastKind);
+    },
+  });
+
+  try {
+    const data = await api.get("/api/bootstrap");
+    if (data.ok) {
+      state.settings = data.settings || {};
+      state.pieces = data.pieces || [];
+      state.calendar = data.calendar || state.calendar;
+      state.reminders = data.reminders || [];
+      state.quizStats = data.quiz_stats || {};
+      state.scores = data.scores || [];
+      state.network = data.network || {};
+      state.gdriveCandidates = data.gdrive_candidates || [];
+      state.localSamples = data.local_samples || [];
+
+      const profileSel = document.getElementById("dock-audio-profile");
+      if (state.settings.audio_profile && profileSel) {
+        profileSel.value = state.settings.audio_profile;
+        audio.setProfile(state.settings.audio_profile);
+      }
+
+      quizMod.updateStats(state.quizStats);
+      memoryMod.setPieces(state.pieces);
+      libraryMod.hydrate({
+        scores: state.scores,
+        pieces: state.pieces,
+        settings: state.settings,
+        network: state.network,
+        gdriveCandidates: state.gdriveCandidates,
+      });
+    }
+  } catch (err) {
+    showToast(`初始化数据失败：${err.message}`, "error");
+  }
+
+  renderOverview();
+  switchView("overview");
+  await midi.initWebMidi();
+  window.setTimeout(() => keyboardView.centerMiddleC(), 120);
+}
+
+bootstrap();
