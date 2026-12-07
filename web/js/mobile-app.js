@@ -994,9 +994,42 @@ function initEvents() {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
   document.getElementById("m-top-sync-btn").addEventListener("click", () => switchTab("sync"));
+  try {
+    const rf = sessionStorage.getItem("jellyfish_mobile_refreshed");
+    if (rf) {
+      sessionStorage.removeItem("jellyfish_mobile_refreshed");
+      toast("✅ 刷新完成，已加载最新版（v19）");
+    }
+    const cu = new URL(window.location.href);
+    if (cu.searchParams.has("_r")) {
+      cu.searchParams.delete("_r");
+      window.history.replaceState({}, "", cu.toString());
+    }
+  } catch {
+    // ignore
+  }
   document.getElementById("m-hard-refresh-btn")?.addEventListener("click", async () => {
-    toast("正在刷新 Jellyfish Studio（保留本地施坦威音源）...");
+    toast("正在检查并拉取最新版本...");
+    let reachable = false;
     try {
+      const ctrl = new AbortController();
+      const t = window.setTimeout(() => ctrl.abort(), 1800);
+      const r = await fetch(`${BASE_PATH}/api/health?_t=${Date.now()}`, {
+        cache: "no-store",
+        credentials: "include",
+        signal: ctrl.signal,
+      });
+      window.clearTimeout(t);
+      reachable = r.ok;
+    } catch {
+      reachable = false;
+    }
+    if (!reachable) {
+      toast("当前离线，已保留本地缓存版本");
+      return;
+    }
+    try {
+      sessionStorage.setItem("jellyfish_mobile_refreshed", String(Date.now()));
       if ("caches" in window) {
         const keys = await caches.keys();
         await Promise.all(

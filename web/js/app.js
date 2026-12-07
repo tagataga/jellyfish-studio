@@ -168,9 +168,38 @@ function syncDockCssHeight() {
   document.documentElement.style.setProperty("--dock-total-h", `${Math.round(h)}px`);
 }
 
+const APP_BUILD_TAG = "v19";
+
 async function hardRefreshApp() {
-  showToast("正在刷新 Jellyfish Studio（保留本地施坦威音源）...");
+  const btn = document.getElementById("hard-refresh-btn");
+  if (btn?.classList.contains("is-spinning")) return;
+  btn?.classList.add("is-spinning");
+  showToast("正在检查并拉取最新版本...");
+
+  // 先做快速连通探测（1.8s 超时），防止离线误清本地壳缓存导致无法打开
+  let reachable = false;
   try {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 1800);
+    const probe = await fetch(apiUrl(`/api/health?_t=${Date.now()}`), {
+      cache: "no-store",
+      credentials: "include",
+      signal: ctrl.signal,
+    });
+    window.clearTimeout(timer);
+    reachable = probe.ok;
+  } catch {
+    reachable = false;
+  }
+
+  if (!reachable) {
+    btn?.classList.remove("is-spinning");
+    showToast("当前离线，已保留本地缓存版本（施坦威音源正常可用）");
+    return;
+  }
+
+  try {
+    sessionStorage.setItem("jellyfish_just_refreshed", String(Date.now()));
     if ("caches" in window) {
       const keys = await caches.keys();
       await Promise.all(
@@ -189,6 +218,25 @@ async function hardRefreshApp() {
   const url = new URL(window.location.href);
   url.searchParams.set("_r", String(Date.now()));
   window.location.replace(url.toString());
+}
+
+function checkJustRefreshedToast() {
+  try {
+    const flag = sessionStorage.getItem("jellyfish_just_refreshed");
+    if (flag) {
+      sessionStorage.removeItem("jellyfish_just_refreshed");
+      const elapsed = Math.max(0.1, (Date.now() - Number(flag)) / 1000).toFixed(1);
+      showToast(`✅ 刷新完成，已加载最新版（${APP_BUILD_TAG} · ${elapsed}s）`);
+    }
+    // 清理地址栏残留的 _r 刷新参数
+    const u = new URL(window.location.href);
+    if (u.searchParams.has("_r")) {
+      u.searchParams.delete("_r");
+      window.history.replaceState({}, "", u.toString());
+    }
+  } catch {
+    // ignore
+  }
 }
 
 function renderOverview() {
@@ -695,6 +743,7 @@ async function bootstrap() {
   setupMobileSyncDialog();
 
   document.getElementById("hard-refresh-btn")?.addEventListener("click", hardRefreshApp);
+  checkJustRefreshedToast();
 
   document.querySelectorAll("[data-nav-view]").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.navView));

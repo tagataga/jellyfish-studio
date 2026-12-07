@@ -145,6 +145,17 @@ body.view-is-stage .jf-ambient-bg {
   padding: 6px 9px;
 }
 
+.btn-icon-refresh.is-spinning {
+  animation: jfSpin 700ms linear infinite;
+  pointer-events: none;
+  border-color: var(--jf-cyan);
+}
+
+@keyframes jfSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }

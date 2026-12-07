@@ -5,7 +5,7 @@
  * - 支持忽略查询参数（ignoreSearch）与导航兜底回退，彻底消除断网冷启动白屏
  */
 
-const CACHE_NAME = "jellyfish-shell-v18";
+const CACHE_NAME = "jellyfish-shell-v19";
 const SAMPLE_CACHE_NAME = "fp30x-steinway-samples-v1";
 const REL_ASSETS = [
   "./",
