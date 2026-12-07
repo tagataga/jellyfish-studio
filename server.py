@@ -193,7 +193,7 @@ def search_imslp_catalog(query: str) -> dict[str, Any]:
     mapped = re.sub(r"\s+", " ", mapped).strip()
 
     api_url = (
-        "https://imslp.org/api.php?action=opensearch&format=json&limit=14&search="
+        "https://imslp.org/api.php?action=query&list=search&format=json&srlimit=14&srnamespace=0&srsearch="
         + quote(mapped)
     )
     items: list[dict[str, str]] = []
@@ -201,12 +201,12 @@ def search_imslp_catalog(query: str) -> dict[str, Any]:
         req = UrlRequest(api_url, headers={"User-Agent": "Jellyfish-Studio/1.0"})
         with urlopen(req, timeout=8) as resp:
             payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
-        if isinstance(payload, list) and len(payload) >= 4:
-            titles = payload[1] if isinstance(payload[1], list) else []
-            urls = payload[3] if isinstance(payload[3], list) else []
-            for t, u in zip(titles, urls):
-                if isinstance(t, str) and isinstance(u, str) and not t.startswith("Category:"):
-                    items.append({"title": t, "url": u})
+        hits = ((payload.get("query") or {}).get("search") or []) if isinstance(payload, dict) else []
+        for h in hits:
+            t = str(h.get("title", "")).strip()
+            if t and not t.startswith("Category:"):
+                wiki_slug = quote(t.replace(" ", "_"), safe="/:(),'!-")
+                items.append({"title": t, "url": f"https://imslp.org/wiki/{wiki_slug}"})
     except Exception:
         pass
 
