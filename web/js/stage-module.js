@@ -175,7 +175,8 @@ export class StageModule {
     this._sustainPointerId = null;
     this.showStaff = true;
     this.scoreMode = false;
-    this.scoreSpread = 2; // 2 = 双页并排，1 = 单页放大
+    // 手机竖屏窄屏默认单页 1P 保证清晰可读，横屏/平板默认双页并排 2P
+    this.scoreSpread = window.innerWidth < 720 ? 1 : 2;
     this.pureFullscreen = false;
 
     // 迷你谱架 PDF.js 状态（严格原比例，自由缩放 + 滚动）
@@ -520,6 +521,9 @@ export class StageModule {
     `;
 
     this._renderLiveStaff([]);
+    this.root.querySelectorAll("[data-spread]").forEach((x) =>
+      x.classList.toggle("is-active", Number(x.dataset.spread) === this.scoreSpread)
+    );
   }
 
   _bindEvents() {

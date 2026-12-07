@@ -100,10 +100,14 @@ export class PianoKeyboardView {
   }
 
   getMaxKeyHeight() {
+    const vw = window.innerWidth || 1024;
     const vh = window.innerHeight || 800;
-    const isLandscape = window.innerWidth >= window.innerHeight;
-    const maxRatio = isLandscape ? 0.48 : 0.34;
-    return Math.max(210, Math.min(460, Math.round(vh * maxRatio)));
+    const isLandscape = vw >= vh;
+    const isPhoneLandscape = isLandscape && vh <= 540;
+    // 手机矮横屏（如 S24 Ultra 横屏 412px 高）允许琴键最高占 58% 高度以保证真手指可弹；iPad 横屏上限 48%；竖屏 38%
+    const maxRatio = isPhoneLandscape ? 0.58 : isLandscape ? 0.48 : 0.38;
+    const minCap = isPhoneLandscape ? 185 : 210;
+    return Math.max(minCap, Math.min(460, Math.round(vh * maxRatio)));
   }
 
   setViewMode(mode, { save = true } = {}) {
@@ -150,22 +154,29 @@ export class PianoKeyboardView {
       const vw = scroller?.clientWidth || window.innerWidth || 1024;
       const vh = window.innerHeight || 800;
       const isLandscape = window.innerWidth >= window.innerHeight;
-      // 上下两排总高度也支持缩放滑块平滑调节（紧凑 196px ~ 横屏半屏 46% 高度），方便上半屏灵活放双页乐谱
-      const minTotal = isLandscape ? 204 : 186;
-      const maxTotal = Math.max(260, Math.min(440, Math.round(vh * (isLandscape ? 0.46 : 0.38))));
+      const isPhoneLandscape = isLandscape && vh <= 540;
+      // 手机矮横屏总高压缩至 168~236px，iPad 204~440px，竖屏 190~300px
+      const minTotal = isPhoneLandscape ? 168 : isLandscape ? 204 : 190;
+      const maxTotal = isPhoneLandscape
+        ? Math.max(196, Math.round(vh * 0.56))
+        : Math.max(240, Math.min(440, Math.round(vh * (isLandscape ? 0.46 : 0.38))));
       const totalH = Math.round(minTotal + (maxTotal - minTotal) * this.zoomRatio);
-      const whiteW = vw / DUAL_UPPER_WHITE_COUNT;
+
+      // 窄屏竖屏手机（< 640px）给双排白键设最小舒适宽度 26px，避免 29 键挤成 13px 细条无法落指
+      const minDualWhiteW = vw < 640 ? 26 : 0;
+      const trackW = Math.max(vw, Math.round(DUAL_UPPER_WHITE_COUNT * minDualWhiteW));
+      const whiteW = trackW / DUAL_UPPER_WHITE_COUNT;
 
       this.currentHeight = totalH;
       this.whiteKeyWidth = whiteW;
 
       this.container.style.height = `${totalH}px`;
-      this.container.style.width = "100%";
-      this.container.style.minWidth = "100%";
+      this.container.style.width = trackW > vw ? `${trackW}px` : "100%";
+      this.container.style.minWidth = trackW > vw ? `${trackW}px` : "100%";
       this.container.style.setProperty("--white-key-w", `${whiteW.toFixed(2)}px`);
       this.container.style.setProperty("--key-h", `${Math.round(totalH / 2)}px`);
 
-      if (scroller) scroller.scrollLeft = 0;
+      if (scroller && trackW <= vw) scroller.scrollLeft = 0;
       this.onHeightChange?.({
         mode: "dual88",
         ratio: this.zoomRatio,

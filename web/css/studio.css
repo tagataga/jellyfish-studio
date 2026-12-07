@@ -2645,16 +2645,188 @@ body.view-is-stage.is-pure-stage .workspace-main {
 @media (max-width: 720px) {
   .topbar__inner {
     height: auto;
-    padding: 10px 14px;
+    padding: 6px 10px;
+    gap: 6px;
     flex-wrap: wrap;
+  }
+
+  .brand__title {
+    font-size: 1.02rem;
+  }
+
+  .main-nav {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+    gap: 4px;
+  }
+
+  .main-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nav-link {
+    padding: 5px 10px;
+    font-size: 0.84rem;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .topbar__right {
+    gap: 6px;
   }
 
   .midi-status {
     display: none;
   }
 
+  body.view-is-stage .workspace-main {
+    height: calc(100dvh - 82px - var(--dock-total-h, 220px));
+  }
+
   .workspace-main {
-    padding: 16px 14px 210px;
+    padding: 14px 12px calc(var(--dock-total-h, 220px) + 20px);
+  }
+
+  /* 手机竖屏演奏台：纵向舒展排版（上方灵动水母，中间满宽实时大谱表，不互相挤压） */
+  .stage-canvas {
+    padding: 8px 10px 8px;
+    gap: 6px;
+  }
+
+  .stage-top-hud {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .stage-chord-name {
+    font-size: 1.25rem;
+  }
+
+  .stage-quick-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    justify-content: flex-start;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .stage-quick-pills::-webkit-scrollbar {
+    display: none;
+  }
+
+  .jf-pill {
+    flex-shrink: 0;
+    padding: 6px 11px;
+  }
+
+  .stage-center {
+    flex-direction: column;
+    gap: 6px;
+    padding: 0;
+  }
+
+  .stage-jellyfish-wrap {
+    height: min(32%, 126px);
+  }
+
+  .stage-staff-glass {
+    width: 100%;
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 4px 8px 6px;
+  }
+
+  .stage-staff-mount .staff-svg {
+    max-height: 155px;
+  }
+
+  /* 手机竖屏大号 Ped. 踏板与底部 HUD 紧凑排版 */
+  .sustain-pedal-btn {
+    min-width: 112px;
+    height: 46px;
+    padding: 6px 14px;
+    border-radius: 12px;
+  }
+
+  .sustain-pedal-btn .ped-glyph {
+    font-size: 1.05rem;
+  }
+
+  .sustain-lock-btn {
+    width: 38px;
+    border-radius: 12px;
+  }
+
+  .stage-anchor-cluster {
+    display: none;
+  }
+
+  /* 手机端隐藏纯 PC 电脑键盘选项，保持钢琴工具栏单行极简 */
+  .piano-dock__bar {
+    padding: 5px 10px;
+    gap: 6px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .piano-dock__bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .dock-left,
+  .dock-octave-group,
+  .dock-select-wrap,
+  .piano-dock__bar .toggle-inline {
+    display: none;
+  }
+
+  .dock-controls {
+    width: 100%;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .dock-zoom-group input[type="range"] {
+    width: 66px;
+  }
+
+  .dock-vol-wrap span {
+    display: none;
+  }
+
+  .dock-vol-wrap input[type="range"] {
+    width: 56px;
+  }
+
+  /* 手机端乐谱底栏单行横向滑动，绝不换行吃掉看谱高度 */
+  .score-stand-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 5px 8px;
+    gap: 6px;
+  }
+
+  .score-stand-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .score-stand-left,
+  .score-stand-mid,
+  .score-stand-right {
+    flex-shrink: 0;
+  }
+
+  .score-select {
+    max-width: 140px;
+    min-width: 108px;
   }
 
   .kpi-row,
@@ -2670,6 +2842,152 @@ body.view-is-stage.is-pure-stage .workspace-main {
   .log-row {
     grid-template-columns: 1fr;
     gap: 2px;
+  }
+}
+
+/* ---------------- 安卓手机矮横屏旗舰适配（如 Galaxy S24 Ultra 横屏 ~890×412） ---------------- */
+@media (max-height: 540px) and (orientation: landscape) {
+  .topbar__inner {
+    height: 40px;
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .brand__title {
+    display: none;
+  }
+
+  .nav-link {
+    padding: 4px 9px;
+    font-size: 0.8rem;
+  }
+
+  .midi-status {
+    display: none;
+  }
+
+  body.view-is-stage .workspace-main {
+    height: calc(100dvh - 40px - var(--dock-total-h, 195px));
+  }
+
+  .stage-canvas {
+    padding: 4px 10px 4px;
+  }
+
+  .stage-top-hud {
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .stage-chord-zone {
+    min-width: auto;
+    flex-shrink: 0;
+  }
+
+  .stage-chord-name {
+    font-size: 1.08rem;
+  }
+
+  .stage-notes-strip {
+    display: none;
+  }
+
+  .stage-quick-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 4px;
+  }
+
+  .stage-quick-pills::-webkit-scrollbar {
+    display: none;
+  }
+
+  .jf-pill {
+    padding: 4px 8px;
+    font-size: 0.72rem;
+    flex-shrink: 0;
+  }
+
+  .stage-center {
+    gap: 14px;
+    padding: 0;
+  }
+
+  .stage-jellyfish-wrap {
+    height: min(100%, 104px);
+  }
+
+  .stage-staff-glass {
+    width: min(460px, 56vw);
+    padding: 2px 8px 4px;
+  }
+
+  .stage-staff-mount .staff-svg {
+    max-height: 92px;
+  }
+
+  .staff-capture-bar {
+    padding-top: 2px;
+  }
+
+  .sustain-pedal-btn {
+    min-width: 96px;
+    height: 36px;
+    padding: 4px 12px;
+    flex-direction: row;
+    border-radius: 10px;
+  }
+
+  .sustain-pedal-btn .ped-glyph {
+    font-size: 0.96rem;
+  }
+
+  .sustain-lock-btn {
+    width: 34px;
+    height: 36px;
+    border-radius: 10px;
+  }
+
+  .piano-dock__bar {
+    padding: 3px 10px;
+  }
+
+  .dock-left,
+  .dock-octave-group,
+  .dock-select-wrap,
+  .piano-dock__bar .toggle-inline {
+    display: none;
+  }
+
+  .dock-controls {
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .piano-minimap-row {
+    padding: 2px 8px 3px;
+  }
+
+  .piano-minimap {
+    height: 16px;
+  }
+
+  .piano-key {
+    padding-bottom: 4px;
+  }
+
+  .score-stand-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 3px 8px;
+  }
+
+  .score-stand-bar::-webkit-scrollbar {
+    display: none;
   }
 }
 
