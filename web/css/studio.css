@@ -189,10 +189,24 @@ textarea {
   position: sticky;
   top: 0;
   z-index: 40;
+  padding-top: env(safe-area-inset-top, 0px);
   background: rgba(7, 10, 16, 0.78);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--border);
+}
+
+/* iPad 主屏幕全屏 PWA 下额外为顶部系统三点（•••）留出舒适防误触缓冲距 */
+@media (display-mode: standalone) {
+  .topbar {
+    padding-top: max(env(safe-area-inset-top, 0px), 18px);
+  }
+  body.is-pure-stage .stage-canvas {
+    padding-top: max(calc(env(safe-area-inset-top, 0px) + 18px), 30px);
+  }
+  body.view-is-stage .workspace-main {
+    height: calc(100dvh - 72px - var(--dock-total-h, 240px));
+  }
 }
 
 .topbar__inner {
@@ -750,13 +764,13 @@ body.view-is-stage.is-pure-stage .workspace-main {
 
 .score-bar-restore {
   position: absolute;
-  top: max(8px, env(safe-area-inset-top));
+  bottom: 10px;
   right: 12px;
   z-index: 12;
   padding: 5px 12px;
   border-radius: 999px;
   border: 1px solid rgba(190, 218, 255, 0.25);
-  background: rgba(9, 13, 21, 0.78);
+  background: rgba(9, 13, 21, 0.84);
   color: var(--text);
   font-size: 0.78rem;
   backdrop-filter: blur(12px);
@@ -774,9 +788,9 @@ body.view-is-stage.is-pure-stage .workspace-main {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  padding: max(4px, env(safe-area-inset-top)) 12px 5px;
-  background: rgba(8, 12, 20, 0.88);
-  border-bottom: 1px solid rgba(190, 218, 255, 0.14);
+  padding: 5px 12px;
+  background: rgba(8, 12, 20, 0.92);
+  border-top: 1px solid rgba(190, 218, 255, 0.14);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   z-index: 10;
@@ -826,7 +840,7 @@ body.view-is-stage.is-pure-stage .workspace-main {
   overflow: auto;
   -webkit-overflow-scrolling: touch;
   background: #0b0e14;
-  padding: 4px;
+  padding: max(6px, env(safe-area-inset-top, 0px)) 6px 4px;
 }
 
 .score-empty-hint {

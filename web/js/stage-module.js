@@ -379,10 +379,25 @@ export class StageModule {
           </div>
         </div>
 
-        <!-- 中央主区 B：全屏剧场式双页 PDF 乐谱架（自动占满琴键以外全部空间，严格原比例自由缩放） -->
+        <!-- 中央主区 B：全屏剧场式双页 PDF 乐谱架（工具条下置紧贴琴键上方，彻底避开 iPadOS 顶边系统按钮） -->
         <div class="stage-score-stand" id="stage-score-stand" hidden>
+          <div class="score-stand-pages" id="stage-score-pages">
+            <div class="score-empty-hint" id="stage-score-empty">
+              <p>选择下方谱库 / 硬盘挂载乐谱，或点 <strong>+ PDF</strong> 从 iPad <strong>forScore</strong> 批量导入</p>
+              <p class="muted-note">严格原比例自由缩放 · 左右滑动或点击两侧空白翻 2 页 · 下方 ‹ › 微调翻 1 页</p>
+            </div>
+            <div class="score-canvas-pair" id="stage-score-canvas-pair" hidden>
+              <div class="score-page-slot" id="stage-page-slot-1">
+                <canvas id="stage-pdf-canvas-1"></canvas>
+              </div>
+              <div class="score-page-slot" id="stage-page-slot-2">
+                <canvas id="stage-pdf-canvas-2"></canvas>
+              </div>
+            </div>
+          </div>
+
           <button type="button" class="score-bar-restore" id="stage-score-bar-restore" hidden title="展开乐谱工具栏">
-            <span>Score ▾</span>
+            <span>Score ▴</span>
           </button>
 
           <div class="score-stand-bar" id="stage-score-bar">
@@ -414,23 +429,8 @@ export class StageModule {
                 <button type="button" class="mode-seg__btn" data-kb-mode="dual88" title="Dual 88">88</button>
                 <button type="button" class="mode-seg__btn is-active" data-kb-mode="zoom" title="1:1 Zoom">1:1</button>
               </div>
-              <button type="button" class="jf-chip" id="stage-score-bar-collapse" title="收起浮条让谱面 100% 无遮挡">▴</button>
+              <button type="button" class="jf-chip" id="stage-score-bar-collapse" title="收起工具栏让谱面 100% 无遮挡">▾</button>
               <button type="button" class="jf-chip" id="stage-score-close" title="退出乐谱模式">✕</button>
-            </div>
-          </div>
-
-          <div class="score-stand-pages" id="stage-score-pages">
-            <div class="score-empty-hint" id="stage-score-empty">
-              <p>选择上方谱库 / 硬盘挂载乐谱，或点 <strong>+ PDF</strong> 从 iPad <strong>forScore</strong> 批量导入</p>
-              <p class="muted-note">严格原比例自由缩放 · 左右滑动或点击两侧空白翻 2 页 · 顶栏 ‹ › 微调翻 1 页</p>
-            </div>
-            <div class="score-canvas-pair" id="stage-score-canvas-pair" hidden>
-              <div class="score-page-slot" id="stage-page-slot-1">
-                <canvas id="stage-pdf-canvas-1"></canvas>
-              </div>
-              <div class="score-page-slot" id="stage-page-slot-2">
-                <canvas id="stage-pdf-canvas-2"></canvas>
-              </div>
             </div>
           </div>
 
