@@ -294,6 +294,16 @@ export class StageModule {
             <!-- 滑奏符号（gliss.） -->
             <button type="button" class="jf-pill jf-pill--serif is-active" id="stage-gliss-btn" title="Glissando Slide">gliss.</button>
 
+            <!-- 单指跨缝双键（拇指同时压两键） -->
+            <button type="button" class="jf-pill jf-pill--icon is-active" id="stage-splitkey-btn" title="Split-Key Press / 单指按在键缝同时触发两键">
+              <svg viewBox="0 0 18 14" width="15" height="12" fill="none" stroke="currentColor" stroke-width="1.3">
+                <rect x="1.5" y="1.5" width="7.5" height="11" rx="1"/>
+                <rect x="9" y="1.5" width="7.5" height="11" rx="1"/>
+                <circle cx="9" cy="8.5" r="2.6" fill="currentColor"/>
+              </svg>
+              <span class="tabular">2</span>
+            </button>
+
             <!-- App 内一键防误触手势锁（关闭/开启多指手势拦截） -->
             <button type="button" class="jf-pill jf-pill--icon is-active" id="stage-gesture-lock" title="Touch Gesture Lock / 开启或关闭 iOS 防误触手势拦截">
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.45">
@@ -638,6 +648,15 @@ export class StageModule {
       const next = !this.keyboard.glissandoEnabled;
       this.keyboard.setGlissando(next);
       glissBtn.classList.toggle("is-active", next);
+    });
+
+    // 单指跨缝双键开关（拇指/单指压在两键缝隙上同时响两音）
+    const splitBtn = this.root.querySelector("#stage-splitkey-btn");
+    splitBtn.addEventListener("click", () => {
+      const next = !this.keyboard.splitKeyEnabled;
+      this.keyboard.setSplitKey(next);
+      splitBtn.classList.toggle("is-active", next);
+      this.notify?.(next ? "已开启单指跨缝双键（按键缝可同时发两音）" : "已切回严格单键触发");
     });
 
     // App 内一键防误触手势锁（控制 Safari 多指/三指/缩放拦截）

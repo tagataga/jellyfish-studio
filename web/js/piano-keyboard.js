@@ -38,13 +38,14 @@ export class PianoKeyboardView {
     this.onSustainChange = options.onSustainChange || null;
 
     this.keyEls = new Map(); // midi -> HTMLElement
-    this.activePointers = new Map(); // pointerId -> { midi, el }
+    this.activePointers = new Map(); // pointerId -> Set<number>（支持单指跨缝同时按 2 键）
     this.midiHoldCounts = new Map(); // midi -> active touch count
 
     this.showKeyHints = false;
     this.glissandoEnabled = true;
     this.leverVelocityEnabled = true;
     this.gestureLockEnabled = true; // App 内一键开关：屏蔽 iPadOS Safari 多指误触手势
+    this.splitKeyEnabled = true;    // 真琴物理：单指按在键缝上同时触发相邻两键（如拇指横按二度）
 
     this.viewMode = this._loadSavedMode(); // 'zoom' | 'dual88'
     this.zoomRatio = this._loadSavedZoom();
@@ -229,6 +230,10 @@ export class PianoKeyboardView {
   setGestureLock(flag) {
     this.gestureLockEnabled = Boolean(flag);
     this.container.classList.toggle("is-gesture-unlocked", !this.gestureLockEnabled);
+  }
+
+  setSplitKey(flag) {
+    this.splitKeyEnabled = Boolean(flag);
   }
 
   syncExternalSustain(down, locked = null) {
@@ -416,12 +421,78 @@ export class PianoKeyboardView {
     this.refreshKeyboardHints();
   }
 
-  _extractKeyFromPoint(clientX, clientY) {
+  _extractKeysFromPoint(clientX, clientY) {
     const el = document.elementFromPoint(clientX, clientY);
     const keyEl = el?.closest?.(".piano-key");
-    if (!keyEl || !this.trackEl.contains(keyEl)) return null;
-    const midi = Number(keyEl.dataset.midi);
-    return Number.isFinite(midi) ? { midi, el: keyEl } : null;
+    if (!keyEl || !this.trackEl.contains(keyEl)) return [];
+    const primaryMidi = Number(keyEl.dataset.midi);
+    if (!Number.isFinite(primaryMidi)) return [];
+
+    const hits = [{ midi: primaryMidi, el: keyEl }];
+    if (!this.splitKeyEnabled) return hits;
+
+    const track = keyEl.closest(".piano-track");
+    if (!track) return hits;
+    const trackRect = track.getBoundingClientRect();
+    if (!trackRect.height) return hits;
+
+    const relY = (clientY - trackRect.top) / trackRect.height;
+    const isBlack = keyEl.classList.contains("piano-key--black");
+    const rect = keyEl.getBoundingClientRect();
+
+    // 情况 1：落在白键上 -> 判断是否按在相邻白键缝隙，或黑键边缘缝隙
+    if (!isBlack) {
+      const whiteW = rect.width;
+      const distLeft = clientX - rect.left;
+      const distRight = rect.right - clientX;
+
+      // 1A. 黑键下方（relY > 0.61，拇指最常横按两白键区域）或天然无黑键的 E-F / B-C 缝隙
+      const seamThreshold = Math.max(5, whiteW * 0.165);
+      if (distLeft <= seamThreshold) {
+        const prevWhite = this._findAdjacentWhite(primaryMidi, -1);
+        const hasBlackBetween = prevWhite !== null && primaryMidi - prevWhite === 2;
+        if (prevWhite !== null && (!hasBlackBetween || relY > 0.61)) {
+          const prevEl = this.keyEls.get(prevWhite);
+          if (prevEl && track.contains(prevEl)) hits.push({ midi: prevWhite, el: prevEl });
+        } else if (hasBlackBetween && relY <= 0.61 && distLeft <= Math.max(4, whiteW * 0.10)) {
+          const blackEl = this.keyEls.get(primaryMidi - 1);
+          if (blackEl && track.contains(blackEl)) hits.push({ midi: primaryMidi - 1, el: blackEl });
+        }
+      } else if (distRight <= seamThreshold) {
+        const nextWhite = this._findAdjacentWhite(primaryMidi, 1);
+        const hasBlackBetween = nextWhite !== null && nextWhite - primaryMidi === 2;
+        if (nextWhite !== null && (!hasBlackBetween || relY > 0.61)) {
+          const nextEl = this.keyEls.get(nextWhite);
+          if (nextEl && track.contains(nextEl)) hits.push({ midi: nextWhite, el: nextEl });
+        } else if (hasBlackBetween && relY <= 0.61 && distRight <= Math.max(4, whiteW * 0.10)) {
+          const blackEl = this.keyEls.get(primaryMidi + 1);
+          if (blackEl && track.contains(blackEl)) hits.push({ midi: primaryMidi + 1, el: blackEl });
+        }
+      }
+    } else {
+      // 情况 2：落在黑键极边缘（压在黑键与相邻白键的缝上，如大拇指同时按 F#+G）
+      const edgeThreshold = Math.max(3.5, rect.width * 0.16);
+      const distLeft = clientX - rect.left;
+      const distRight = rect.right - clientX;
+      if (distLeft <= edgeThreshold) {
+        const leftWhiteEl = this.keyEls.get(primaryMidi - 1);
+        if (leftWhiteEl && track.contains(leftWhiteEl)) hits.push({ midi: primaryMidi - 1, el: leftWhiteEl });
+      } else if (distRight <= edgeThreshold) {
+        const rightWhiteEl = this.keyEls.get(primaryMidi + 1);
+        if (rightWhiteEl && track.contains(rightWhiteEl)) hits.push({ midi: primaryMidi + 1, el: rightWhiteEl });
+      }
+    }
+
+    return hits;
+  }
+
+  _findAdjacentWhite(midi, dir) {
+    let m = midi + dir;
+    while (m >= 21 && m <= 108) {
+      if (!BLACK_PITCH_CLASSES.has(m % 12)) return m;
+      m += dir;
+    }
+    return null;
   }
 
   _calcVelocity(keyEl, clientY) {
@@ -452,31 +523,49 @@ export class PianoKeyboardView {
 
   _handlePointerDown(e) {
     if (e.button !== 0 && e.pointerType === "mouse") return;
-    const hit = this._extractKeyFromPoint(e.clientX, e.clientY);
-    if (!hit) return;
+    const hits = this._extractKeysFromPoint(e.clientX, e.clientY);
+    if (hits.length === 0) return;
     e.preventDefault();
-    const vel = this._calcVelocity(hit.el, e.clientY);
-    this.activePointers.set(e.pointerId, hit);
-    this._pressNote(hit.midi, vel);
+    const pressedSet = new Set();
+    for (const hit of hits) {
+      if (pressedSet.has(hit.midi)) continue;
+      pressedSet.add(hit.midi);
+      const vel = this._calcVelocity(hit.el, e.clientY);
+      this._pressNote(hit.midi, vel);
+    }
+    this.activePointers.set(e.pointerId, pressedSet);
   }
 
   _handlePointerMove(e) {
-    const active = this.activePointers.get(e.pointerId);
-    if (!active || !this.glissandoEnabled) return;
+    const activeSet = this.activePointers.get(e.pointerId);
+    if (!activeSet || !this.glissandoEnabled) return;
     e.preventDefault();
-    const hit = this._extractKeyFromPoint(e.clientX, e.clientY);
-    if (!hit || hit.midi === active.midi) return;
-    this._releaseNote(active.midi);
-    const vel = this._calcVelocity(hit.el, e.clientY);
-    this.activePointers.set(e.pointerId, hit);
-    this._pressNote(hit.midi, vel);
+    const hits = this._extractKeysFromPoint(e.clientX, e.clientY);
+    if (hits.length === 0) return;
+
+    const nextSet = new Set(hits.map((h) => h.midi));
+    // 释放离开的音符，按压新滑入的音符，仍在指下的音符保持连贯不重击
+    for (const oldMidi of activeSet) {
+      if (!nextSet.has(oldMidi)) {
+        this._releaseNote(oldMidi);
+      }
+    }
+    for (const hit of hits) {
+      if (!activeSet.has(hit.midi)) {
+        const vel = this._calcVelocity(hit.el, e.clientY);
+        this._pressNote(hit.midi, vel);
+      }
+    }
+    this.activePointers.set(e.pointerId, nextSet);
   }
 
   _handlePointerEnd(pointerId) {
-    const active = this.activePointers.get(pointerId);
-    if (!active) return;
+    const activeSet = this.activePointers.get(pointerId);
+    if (!activeSet) return;
     this.activePointers.delete(pointerId);
-    this._releaseNote(active.midi);
+    for (const midi of activeSet) {
+      this._releaseNote(midi);
+    }
   }
 
   _bindGlobalPointerLifecycle() {
