@@ -2,7 +2,7 @@
  * Web MIDI API（Roland FP-30X 零驱动直连）+ 电脑键盘双排映射 + 虚拟 MIDI 真人示范引擎
  */
 
-import { DEMO_PERFORMANCES } from "./demo-repertoire.js";
+import { DEMO_PERFORMANCES, parseMidiArrayBuffer } from "./demo-repertoire.js";
 export { DEMO_PERFORMANCES };
 
 // 电脑键盘双排映射（相对偏移 0 时：上排 C4..E5，下排 C3..E4）
@@ -63,9 +63,13 @@ export class MidiBridge {
       demoState: new Set(),
     };
 
-    // 虚拟示范定时器
+    // 虚拟示范与 MIDI 前瞻调度器状态
     this.demoTimers = [];
     this.demoPlayingKey = null;
+    this.demoActiveMidis = new Set();
+    this._demoCache = new Map(); // demoKey -> parsedMidi
+    this._schedulerInterval = null;
+    this._schedulerGen = 0;
 
     this._bindKeyboard();
   }
@@ -245,54 +249,32 @@ export class MidiBridge {
   }
 
   /**
-   * 播放内置模拟 MIDI 示范演奏（支持精准延音踏板换踩 + 真人力度与时间微扰）
+   * 播放公开真人演奏级标准 MIDI 示范曲（带内存缓存 + 轻量前瞻调度器，万级音符零卡顿）
    */
-  playDemo(demoKey) {
+  async playDemo(demoKey) {
     this.stopDemo();
     const demo = DEMO_PERFORMANCES[demoKey];
-    if (!demo) return;
+    if (!demo || !demo.midiUrl) return;
 
+    const gen = ++this._schedulerGen;
     this.demoPlayingKey = demoKey;
-    this.demoActiveMidis = new Set();
     this._emit("demoState", { playing: true, key: demoKey, name: demo.name });
 
-    const msPerBeat = 60000 / demo.bpm;
-    let maxEndMs = 0;
-
-    for (const [beat, down] of demo.pedals || []) {
-      const tMs = Math.max(0, beat * msPerBeat);
-      maxEndMs = Math.max(maxEndMs, tMs);
-      const tPed = window.setTimeout(() => {
-        this.triggerPedal(Boolean(down), "demo");
-      }, tMs);
-      this.demoTimers.push(tPed);
+    try {
+      let parsed = this._demoCache.get(demoKey);
+      if (!parsed) {
+        const res = await fetch(demo.midiUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = await res.arrayBuffer();
+        parsed = parseMidiArrayBuffer(buf);
+        this._demoCache.set(demoKey, parsed);
+      }
+      if (gen !== this._schedulerGen || this.demoPlayingKey !== demoKey) return;
+      this._startLookaheadPlayback(parsed, demoKey, demo.name, gen);
+    } catch (err) {
+      console.error("Failed to load demo MIDI:", err);
+      if (gen === this._schedulerGen) this.stopDemo();
     }
-
-    for (const [beat, midi, durBeats, baseVel] of demo.events) {
-      const jitterMs = (Math.random() - 0.5) * 18;
-      const startMs = Math.max(0, beat * msPerBeat + jitterMs);
-      const endMs = startMs + durBeats * msPerBeat;
-      maxEndMs = Math.max(maxEndMs, endMs);
-
-      const vel = Math.max(0.18, Math.min(0.96, baseVel + (Math.random() - 0.5) * 0.06));
-
-      const tOn = window.setTimeout(() => {
-        this.demoActiveMidis?.add(midi);
-        this.triggerNoteOn(midi, vel, "demo");
-      }, startMs);
-
-      const tOff = window.setTimeout(() => {
-        this.demoActiveMidis?.delete(midi);
-        this.triggerNoteOff(midi, "demo");
-      }, endMs);
-
-      this.demoTimers.push(tOn, tOff);
-    }
-
-    const tDone = window.setTimeout(() => {
-      this.stopDemo();
-    }, maxEndMs + 420);
-    this.demoTimers.push(tDone);
   }
 
   /**
@@ -301,34 +283,72 @@ export class MidiBridge {
   playParsedMidi(parsed, name = "本地 MIDI") {
     this.stopDemo();
     if (!parsed || !Array.isArray(parsed.events) || parsed.events.length === 0) return;
-
+    const gen = ++this._schedulerGen;
     this.demoPlayingKey = "__custom_midi__";
-    this.demoActiveMidis = new Set();
     this._emit("demoState", { playing: true, key: "__custom_midi__", name });
+    this._startLookaheadPlayback(parsed, "__custom_midi__", name, gen);
+  }
 
-    for (const ev of parsed.events) {
-      const delay = Math.max(0, Math.round(ev.ms));
-      const tid = window.setTimeout(() => {
-        if (ev.type === "noteon") {
-          this.demoActiveMidis?.add(ev.midi);
-          this.triggerNoteOn(ev.midi, Math.max(0.18, Math.min(0.98, ev.velocity ?? 0.7)), "demo");
-        } else if (ev.type === "noteoff") {
-          this.demoActiveMidis?.delete(ev.midi);
-          this.triggerNoteOff(ev.midi, "demo");
-        } else if (ev.type === "pedal") {
-          this.triggerPedal(Boolean(ev.down), "demo");
-        }
-      }, delay);
-      this.demoTimers.push(tid);
-    }
-
-    const tDone = window.setTimeout(() => {
+  _startLookaheadPlayback(parsed, key, name, gen) {
+    const events = parsed.events || [];
+    if (events.length === 0) {
       this.stopDemo();
-    }, Math.round(parsed.durationMs) + 700);
-    this.demoTimers.push(tDone);
+      return;
+    }
+    this.demoActiveMidis = new Set();
+    const startWall = performance.now() + 60;
+    let cursor = 0;
+
+    const tick = () => {
+      if (gen !== this._schedulerGen || this.demoPlayingKey !== key) return;
+      const now = performance.now();
+      const horizon = now - startWall + 55; // 前瞻 55ms
+
+      while (cursor < events.length && events[cursor].ms <= horizon) {
+        const ev = events[cursor++];
+        const waitMs = Math.max(0, Math.round(startWall + ev.ms - now));
+        const tid = window.setTimeout(() => {
+          if (gen !== this._schedulerGen || this.demoPlayingKey !== key) return;
+          if (ev.type === "noteon") {
+            this.demoActiveMidis.add(ev.midi);
+            this.triggerNoteOn(ev.midi, Math.max(0.16, Math.min(0.98, ev.velocity ?? 0.68)), "demo");
+          } else if (ev.type === "noteoff") {
+            this.demoActiveMidis.delete(ev.midi);
+            this.triggerNoteOff(ev.midi, "demo");
+          } else if (ev.type === "pedal") {
+            this.triggerPedal(Boolean(ev.down), "demo");
+          }
+        }, waitMs);
+        this.demoTimers.push(tid);
+      }
+
+      // 防止已完成定时器数组无限增长
+      if (this.demoTimers.length > 400) {
+        this.demoTimers = this.demoTimers.slice(-150);
+      }
+
+      if (cursor >= events.length) {
+        window.clearInterval(this._schedulerInterval);
+        this._schedulerInterval = null;
+        const endTid = window.setTimeout(() => {
+          if (gen === this._schedulerGen && this.demoPlayingKey === key) {
+            this.stopDemo();
+          }
+        }, 900);
+        this.demoTimers.push(endTid);
+      }
+    };
+
+    tick();
+    this._schedulerInterval = window.setInterval(tick, 24);
   }
 
   stopDemo() {
+    this._schedulerGen += 1;
+    if (this._schedulerInterval) {
+      window.clearInterval(this._schedulerInterval);
+      this._schedulerInterval = null;
+    }
     for (const id of this.demoTimers) {
       clearTimeout(id);
     }

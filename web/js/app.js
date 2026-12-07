@@ -168,7 +168,7 @@ function syncDockCssHeight() {
   document.documentElement.style.setProperty("--dock-total-h", `${Math.round(h)}px`);
 }
 
-const APP_BUILD_TAG = "v22";
+const APP_BUILD_TAG = "v23";
 
 async function hardRefreshApp() {
   const btn = document.getElementById("hard-refresh-btn");
@@ -385,7 +385,7 @@ function renderOverview() {
                 ([k, d]) => `
                 <button type="button" class="demo-row" data-play-demo="${k}">
                   <span>${d.name}</span>
-                  <span class="tabular">${d.bpm} BPM</span>
+                  <span class="tabular">${d.composer || "MIDI"}</span>
                 </button>`
               )
               .join("")}

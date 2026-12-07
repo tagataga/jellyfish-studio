@@ -5,7 +5,7 @@
  * - 支持忽略查询参数（ignoreSearch）与导航兜底回退，彻底消除断网冷启动白屏
  */
 
-const CACHE_NAME = "jellyfish-shell-v22";
+const CACHE_NAME = "jellyfish-shell-v23";
 const SAMPLE_CACHE_NAME = "fp30x-steinway-samples-v1";
 const REL_ASSETS = [
   "./",
@@ -34,6 +34,19 @@ const REL_ASSETS = [
   "assets/apple-touch-icon.png",
   "assets/icon-192.png",
   "assets/icon-512.png",
+  "assets/demos/ravel_pavane.mid",
+  "assets/demos/ravel_ondine.mid",
+  "assets/demos/debussy_reflets.mid",
+  "assets/demos/chopin_ballade_1.mid",
+  "assets/demos/chopin_barcarolle.mid",
+  "assets/demos/chopin_op10_12.mid",
+  "assets/demos/liszt_campanella.mid",
+  "assets/demos/rach_op23_4.mid",
+  "assets/demos/beethoven_op13_2.mid",
+  "assets/demos/beethoven_op27_3.mid",
+  "assets/demos/schubert_op90_3.mid",
+  "assets/demos/mozart_k331_3.mid",
+  "assets/demos/bach_bwv846.mid",
 ];
 
 self.addEventListener("install", (event) => {

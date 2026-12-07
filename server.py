@@ -1209,6 +1209,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             ctype = "audio/mpeg"
         elif target.suffix == ".ogg":
             ctype = "audio/ogg"
+        elif target.suffix in (".mid", ".midi"):
+            ctype = "audio/midi"
         elif not ctype:
             ctype = "application/octet-stream"
 
@@ -1216,7 +1218,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(content)))
-        if "/assets/samples/" in req_path:
+        if "/assets/samples/" in req_path or "/assets/demos/" in req_path:
             self.send_header("Cache-Control", "public, max-age=604800, immutable")
         elif "/vendor/" in req_path:
             self.send_header("Cache-Control", "public, max-age=86400")
