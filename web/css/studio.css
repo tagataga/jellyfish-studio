@@ -2373,33 +2373,47 @@ body.view-is-stage.is-pure-stage .workspace-main {
   transition: background 75ms var(--ease), transform 75ms var(--ease), box-shadow 90ms var(--ease);
 }
 
-/* 琴键力度位置高光光束：随触键力度/MIDI 力度精准浮现在琴键对应纵向高度 */
+/* 琴键力度位置真实漆面高光带：像灯光自然洒在抛光象牙/乌木键面上的柔和横向反光 */
 .piano-key::after {
   content: "";
   position: absolute;
-  left: 7%;
-  right: 7%;
+  left: 0;
+  right: 0;
   top: var(--vel-y, 55%);
-  height: calc(3px + var(--vel, 0.6) * 2.5px);
-  transform: translateY(-50%) scaleX(0.65);
-  border-radius: 999px;
+  height: calc(10px + var(--vel, 0.6) * 8px);
+  transform: translateY(-50%);
   background: linear-gradient(
-    90deg,
+    180deg,
     transparent 0%,
-    var(--vel-bar-color, #ffffff) 22%,
-    #ffffff 50%,
-    var(--vel-bar-color, #ffffff) 78%,
+    rgba(255, 252, 245, 0.14) 30%,
+    rgba(255, 254, 250, 0.62) 48%,
+    rgba(255, 255, 255, 0.82) 50%,
+    rgba(255, 254, 250, 0.52) 53%,
+    rgba(255, 252, 245, 0.10) 72%,
     transparent 100%
   );
-  box-shadow: 0 0 10px var(--vel-glow, rgba(255, 255, 255, 0.85)), 0 0 4px #ffffff;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 90ms var(--ease), transform 90ms var(--ease);
+  mix-blend-mode: screen;
+  transition: opacity 110ms var(--ease);
+}
+
+.piano-key--black::after {
+  left: 2px;
+  right: 2px;
+  height: calc(8px + var(--vel, 0.6) * 6px);
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(215, 240, 255, 0.16) 32%,
+    rgba(240, 250, 255, 0.68) 50%,
+    rgba(215, 240, 255, 0.14) 70%,
+    transparent 100%
+  );
 }
 
 .piano-key.is-active::after {
-  opacity: 0.96;
-  transform: translateY(-50%) scaleX(1);
+  opacity: calc(0.55 + var(--vel, 0.6) * 0.42);
 }
 
 .piano-key--white {
