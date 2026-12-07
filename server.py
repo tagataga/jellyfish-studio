@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.request import Request as UrlRequest, urlopen
 
 import db
 import repertoire_roulette as roulette
@@ -26,10 +27,17 @@ BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
 SAMPLES_DIR = WEB_DIR / "assets" / "samples"
 
+# 电脑本地只读挂载的乐谱目录（零拷贝直供 iPad / 演奏台打开）
+DEFAULT_MOUNTED_SCORE_DIRS = [
+    Path(r"D:\piano lesson"),
+]
+MOUNTED_SCORE_INDEX: dict[str, Path] = {}
+
 CATEGORY_FOLDER_MAP = {
     "czerny849": "车尔尼 849",
     "classical_mini": "古典小曲",
     "annotated": "已标注",
+    "forscore": "forScore 导入",
 }
 
 MAX_PDF_BYTES = 60 * 1024 * 1024  # 60 MB
@@ -39,6 +47,177 @@ def sanitize_filename(name: str, fallback: str = "score") -> str:
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", name.strip())
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
     return cleaned[:100] or fallback
+
+
+def clean_score_metadata(raw_filename: str) -> tuple[str, str]:
+    """清洗 IMSLP / forScore 常见 PDF 文件名，拆出整洁标题与作曲家。"""
+    stem = Path(raw_filename or "score.pdf").stem.strip()
+    # 剥离 IMSLP123456-PMLP789012- 等编号前缀
+    stem = re.sub(r"^IMSLP\d+[-_]?(?:PMLP\d+[-_]?)?", "", stem, flags=re.I)
+    stem = re.sub(r"[=_]+", " ", stem)
+    stem = re.sub(r"\s+", " ", stem).strip(" -_")
+    if not stem:
+        return ("未命名乐谱", "")
+
+    composer = ""
+    title = stem
+    # 若形如 "FAURÉ - Sicilienne Op.78" 或 "Chopin - Ballade No.1"，尝试提取作曲家
+    m = re.match(r"^([A-Za-zÀ-ÿ.\s]{2,26})\s*[-–—]\s*(.+)$", stem)
+    if m:
+        cand_comp = m.group(1).strip()
+        cand_title = m.group(2).strip()
+        if len(cand_comp.split()) <= 3 and len(cand_title) >= 2:
+            composer = cand_comp.title() if cand_comp.isupper() else cand_comp
+            title = cand_title
+    return (title[:120], composer[:60])
+
+
+def get_mounted_score_dirs(settings: dict[str, Any] | None = None) -> list[Path]:
+    dirs: list[Path] = []
+    seen: set[str] = set()
+    candidates: list[Path] = list(DEFAULT_MOUNTED_SCORE_DIRS)
+    # 若存在常见 iCloud Drive forScore 同步目录也自动探测挂载
+    home = Path.home()
+    for icloud_sub in ("iCloudDrive\\forScore", "iCloudDrive\\iCloud~com~forscore~forscore"):
+        p = home / icloud_sub
+        if p.exists() and p.is_dir():
+            candidates.append(p)
+    extra = str((settings or {}).get("extra_score_dirs", "") or "").strip()
+    if extra:
+        for seg in re.split(r"[;\n]+", extra):
+            seg = seg.strip()
+            if seg:
+                candidates.append(Path(seg))
+    for d in candidates:
+        try:
+            rd = d.resolve()
+        except OSError:
+            continue
+        key = str(rd).lower()
+        if key not in seen and rd.exists() and rd.is_dir():
+            seen.add(key)
+            dirs.append(rd)
+    return dirs
+
+
+def scan_mounted_scores(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """只读扫描本机挂载目录（如 D:\\piano lesson）下的 PDF 乐谱并建立安全 token 映射。"""
+    MOUNTED_SCORE_INDEX.clear()
+    items: list[dict[str, Any]] = []
+    for root in get_mounted_score_dirs(settings):
+        try:
+            pdf_paths = sorted(root.rglob("*.pdf"))
+        except OSError:
+            continue
+        for p in pdf_paths[:160]:
+            try:
+                rp = p.resolve()
+                rp.relative_to(root)
+                st = rp.stat()
+            except (OSError, ValueError):
+                continue
+            token = hashlib.sha1(str(rp).lower().encode("utf-8")).hexdigest()[:12]
+            MOUNTED_SCORE_INDEX[token] = rp
+            title, composer = clean_score_metadata(rp.name)
+            rel_folder = str(rp.parent.relative_to(root)) if rp.parent != root else root.name
+            items.append(
+                {
+                    "token": token,
+                    "id": f"mount:{token}",
+                    "title": title,
+                    "composer": composer,
+                    "original_name": rp.name,
+                    "folder": rel_folder,
+                    "file_size": st.st_size,
+                    "url": f"/api/mounted-scores/{token}/file",
+                }
+            )
+    return items
+
+
+# 常见中/日文作曲家名快速映射到 IMSLP 英文检索词
+IMSLP_QUERY_ALIASES = {
+    "拉威尔": "Ravel",
+    "ラヴェル": "Ravel",
+    "德彪西": "Debussy",
+    "ドビュッシー": "Debussy",
+    "肖邦": "Chopin",
+    "ショパン": "Chopin",
+    "李斯特": "Liszt",
+    "リスト": "Liszt",
+    "巴赫": "Bach",
+    "バッハ": "Bach",
+    "贝多芬": "Beethoven",
+    "ベートーヴェン": "Beethoven",
+    "莫扎特": "Mozart",
+    "モーツァルト": "Mozart",
+    "舒曼": "Schumann",
+    "シューマン": "Schumann",
+    "舒伯特": "Schubert",
+    "シューベルト": "Schubert",
+    "勃拉姆斯": "Brahms",
+    "ブラームス": "Brahms",
+    "拉赫玛尼诺夫": "Rachmaninoff",
+    "ラフマニノフ": "Rachmaninoff",
+    "斯克里亚宾": "Scriabin",
+    "普罗科菲耶夫": "Prokofiev",
+    "福雷": "Faure",
+    "フォーレ": "Faure",
+    "萨蒂": "Satie",
+    "サティ": "Satie",
+    "门德尔松": "Mendelssohn",
+    "车尔尼": "Czerny",
+    "久石让": "Hisaishi",
+    "月光": "Moonlight",
+    "水之嬉戏": "Jeux d'eau",
+    "镜子": "Miroirs",
+    "夜之幽灵": "Gaspard de la nuit",
+    "帕凡舞曲": "Pavane",
+    "叙事曲": "Ballade",
+    "夜曲": "Nocturne",
+    "前奏曲": "Prelude",
+    "练习曲": "Etude",
+    "奏鸣曲": "Sonata",
+}
+
+
+def search_imslp_catalog(query: str) -> dict[str, Any]:
+    raw_q = (query or "").strip()
+    if not raw_q:
+        return {"ok": True, "query": "", "mapped_query": "", "items": []}
+
+    mapped = raw_q
+    for k, v in IMSLP_QUERY_ALIASES.items():
+        if k in mapped:
+            mapped = mapped.replace(k, f" {v} ")
+    mapped = re.sub(r"\s+", " ", mapped).strip()
+
+    api_url = (
+        "https://imslp.org/api.php?action=opensearch&format=json&limit=14&search="
+        + quote(mapped)
+    )
+    items: list[dict[str, str]] = []
+    try:
+        req = UrlRequest(api_url, headers={"User-Agent": "Jellyfish-Studio/1.0"})
+        with urlopen(req, timeout=8) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        if isinstance(payload, list) and len(payload) >= 4:
+            titles = payload[1] if isinstance(payload[1], list) else []
+            urls = payload[3] if isinstance(payload[3], list) else []
+            for t, u in zip(titles, urls):
+                if isinstance(t, str) and isinstance(u, str) and not t.startswith("Category:"):
+                    items.append({"title": t, "url": u})
+    except Exception:
+        pass
+
+    search_fallback_url = f"https://imslp.org/index.php?title=Special:Search&search={quote(mapped)}"
+    return {
+        "ok": True,
+        "query": raw_q,
+        "mapped_query": mapped,
+        "search_url": search_fallback_url,
+        "items": items,
+    }
 
 
 def detect_lan_ip() -> str:
@@ -240,6 +419,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         "reminders": db.get_review_reminders(conn, remind_days),
                         "quiz_stats": db.get_quiz_stats(conn),
                         "scores": db.list_scores(conn),
+                        "mounted_scores": scan_mounted_scores(settings),
                         "network": self.get_network_payload(),
                         "gdrive_candidates": detect_gdrive_candidates(),
                         "local_samples": scan_local_samples(),
@@ -290,7 +470,38 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/scores":
                 with db.get_conn() as conn:
-                    self.send_json({"ok": True, "scores": db.list_scores(conn)})
+                    settings = db.get_settings(conn)
+                    self.send_json(
+                        {
+                            "ok": True,
+                            "scores": db.list_scores(conn),
+                            "mounted_scores": scan_mounted_scores(settings),
+                        }
+                    )
+                return
+
+            m_mount = re.fullmatch(r"/api/mounted-scores/([a-f0-9]{12})/file", path)
+            if m_mount:
+                token = m_mount.group(1)
+                if token not in MOUNTED_SCORE_INDEX:
+                    with db.get_conn() as conn:
+                        scan_mounted_scores(db.get_settings(conn))
+                pdf_path = MOUNTED_SCORE_INDEX.get(token)
+                if not pdf_path or not pdf_path.exists() or not pdf_path.is_file():
+                    self.send_error_json("挂载的本地乐谱文件不存在", HTTPStatus.NOT_FOUND)
+                    return
+                content = pdf_path.read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Length", str(len(content)))
+                self.send_header("Cache-Control", "private, max-age=300")
+                self.end_headers()
+                self.wfile.write(content)
+                return
+
+            if path == "/api/imslp/search":
+                q = (query.get("q", [""])[0] or "").strip()
+                self.send_json(search_imslp_catalog(q))
                 return
 
             if path == "/api/roulette/history":
@@ -765,9 +976,12 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         piece_id = int(piece_id_raw) if str(piece_id_raw).isdigit() else None
 
         if category not in CATEGORY_FOLDER_MAP:
-            category = "czerny849"
-        if not title:
-            title = Path(orig_name).stem or "未命名古典乐谱"
+            category = "classical_mini"
+        cleaned_title, cleaned_composer = clean_score_metadata(orig_name)
+        if not title or title == Path(orig_name).stem:
+            title = cleaned_title
+        if not composer and cleaned_composer:
+            composer = cleaned_composer
 
         digest = hashlib.sha1(raw_pdf[:4096] + str(length).encode() + db.now_iso().encode()).hexdigest()[:10]
         safe_stem = sanitize_filename(Path(orig_name).stem, fallback="score")

@@ -877,6 +877,58 @@ body.view-is-stage.is-pure-stage .workspace-main {
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
 }
 
+/* IMSLP 快捷搜谱弹窗 */
+.imslp-search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.imslp-results {
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.imslp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.imslp-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: rgba(15, 22, 34, 0.85);
+  border: 1px solid rgba(190, 218, 255, 0.12);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.86rem;
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
+}
+
+.imslp-item:hover {
+  border-color: var(--jf-cyan);
+  background: rgba(123, 207, 255, 0.12);
+}
+
+.imslp-arrow {
+  color: var(--accent);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.imslp-foot {
+  padding-top: 4px;
+  text-align: right;
+}
+
 /* ---------------- 上下双排全 88 键布局（高音在上 / 低音在下 + 内置花体 Ped.） ---------------- */
 .piano-dock.is-dual88 .piano-minimap-row {
   display: none;

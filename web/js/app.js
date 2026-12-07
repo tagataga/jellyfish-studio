@@ -53,6 +53,44 @@ const api = {
   },
 };
 
+const SAMPLE_MANIFEST_KEY = "jellyfish_sample_manifest_v1";
+
+function buildOfflineSteinwayManifest() {
+  const flats = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+  const list = [];
+  for (let midi = 21; midi <= 108; midi++) {
+    const oct = Math.floor(midi / 12) - 1;
+    const name = `${flats[midi % 12]}${oct}`;
+    list.push({ name, layer: "mf", url: `assets/samples/${name}.mp3` });
+  }
+  // 小三度锚点对应 pp / ff 真实力度层（若 SW 离线缓存中已存在则直接命中）
+  const anchors = [
+    21, 22, 24, 27, 30, 33, 36, 39, 42, 45, 48, 51, 54, 57, 60,
+    63, 66, 69, 72, 75, 78, 81, 84, 87, 90, 93, 96, 99, 102, 105, 108,
+  ];
+  for (const layer of ["pp", "ff"]) {
+    for (const midi of anchors) {
+      const oct = Math.floor(midi / 12) - 1;
+      const name = `${flats[midi % 12]}${oct}`;
+      list.push({ name, layer, url: `assets/samples/${layer}/${name}.mp3` });
+    }
+  }
+  return list;
+}
+
+function loadCachedSampleManifest() {
+  try {
+    const raw = localStorage.getItem(SAMPLE_MANIFEST_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length >= 88) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return buildOfflineSteinwayManifest();
+}
+
 const state = {
   view: "stage", // stage | overview | quiz | memory | library | roulette
   settings: {},
@@ -61,9 +99,11 @@ const state = {
   reminders: [],
   quizStats: {},
   scores: [],
+  mountedScores: [],
   network: {},
   gdriveCandidates: [],
   localSamples: [],
+  offlineMode: false,
 };
 
 const audio = new PianoAudioEngine();
@@ -666,6 +706,10 @@ async function bootstrap() {
     audioEngine: audio,
     keyboardView,
     notify: (msg, kind) => showToast(msg, kind || "normal"),
+    onScoresUpdated: (scores) => {
+      state.scores = scores;
+      libraryMod?.hydrate({ scores: state.scores });
+    },
   });
 
   quizMod = new QuizModule({
@@ -705,7 +749,7 @@ async function bootstrap() {
     onDataChanged: ({ scores, settings, toast, toastKind }) => {
       if (scores) {
         state.scores = scores;
-        stageMod?.setScores(state.scores);
+        stageMod?.setScores(state.scores, state.mountedScores);
       }
       if (settings) state.settings = settings;
       if (toast) showToast(toast, toastKind);
@@ -724,23 +768,43 @@ async function bootstrap() {
     notify: (msg, kind) => showToast(msg, kind || "normal"),
   });
 
+  // 首次用户交互解锁 iPad/iOS AudioContext（在线与离线均需）
+  const unlockOnce = () => {
+    audio.unlock();
+    window.removeEventListener("pointerdown", unlockOnce, true);
+    window.removeEventListener("keydown", unlockOnce, true);
+  };
+  window.addEventListener("pointerdown", unlockOnce, true);
+  window.addEventListener("keydown", unlockOnce, true);
+
+  let bootstrapOk = false;
   try {
     const data = await api.get("/api/bootstrap");
     if (data.ok) {
+      bootstrapOk = true;
+      state.offlineMode = false;
       state.settings = data.settings || {};
       state.pieces = data.pieces || [];
       state.calendar = data.calendar || state.calendar;
       state.reminders = data.reminders || [];
       state.quizStats = data.quiz_stats || {};
       state.scores = data.scores || [];
+      state.mountedScores = data.mounted_scores || [];
       state.network = data.network || {};
       state.gdriveCandidates = data.gdrive_candidates || [];
       state.localSamples = data.local_samples || [];
 
+      if (state.localSamples.length > 0) {
+        try {
+          localStorage.setItem(SAMPLE_MANIFEST_KEY, JSON.stringify(state.localSamples));
+        } catch {
+          // ignore
+        }
+      }
+
       const profileSel = document.getElementById("dock-audio-profile");
       const hasSamples = state.localSamples.length > 0;
       let targetProfile = state.settings.audio_profile || (hasSamples ? "steinway_grand" : "grand_warm");
-      // 若本地已就位施坦威 88 键实录包，将旧默认值自动升级为施坦威（仍可随时手动切回）
       if (hasSamples && (targetProfile === "grand_warm" || targetProfile === "custom_samples")) {
         targetProfile = "steinway_grand";
       }
@@ -751,15 +815,6 @@ async function bootstrap() {
         profileSel.value = targetProfile;
       }
       audio.setProfile(targetProfile);
-
-      // 首次用户交互解锁 iPad/iOS AudioContext
-      const unlockOnce = () => {
-        audio.unlock();
-        window.removeEventListener("pointerdown", unlockOnce, true);
-        window.removeEventListener("keydown", unlockOnce, true);
-      };
-      window.addEventListener("pointerdown", unlockOnce, true);
-      window.addEventListener("keydown", unlockOnce, true);
 
       if (hasSamples) {
         const normalizedSamples = state.localSamples.map((s) => ({
@@ -779,7 +834,7 @@ async function bootstrap() {
         });
       }
 
-      stageMod?.setScores(state.scores);
+      stageMod?.setScores(state.scores, state.mountedScores);
       quizMod.updateStats(state.quizStats);
       memoryMod.setPieces(state.pieces);
       libraryMod.hydrate({
@@ -790,8 +845,30 @@ async function bootstrap() {
         gdriveCandidates: state.gdriveCandidates,
       });
     }
-  } catch (err) {
-    showToast(`初始化数据失败：${err.message}`, "error");
+  } catch {
+    bootstrapOk = false;
+  }
+
+  // 纯离线模式无缝降级：不报错，直接从本地 Service Worker 永久缓存拉起三层施坦威音源与全功能演奏台
+  if (!bootstrapOk) {
+    state.offlineMode = true;
+    const offlineSamples = loadCachedSampleManifest().map((s) => ({
+      ...s,
+      url: s.url.startsWith("/") ? apiUrl(s.url) : s.url,
+    }));
+    state.localSamples = offlineSamples;
+    const profileSel = document.getElementById("dock-audio-profile");
+    if (profileSel) profileSel.value = "steinway_grand";
+    audio.setProfile("steinway_grand");
+    stageMod?.setScores([], []);
+    audio.loadLocalSamples(offlineSamples).then(() => {
+      const sum = audio.getLoadedLayerSummary();
+      if (sum.total > 0) {
+        showToast(`离线演奏就绪 · 施坦威本地音源（${sum.total} 采样）`);
+      } else {
+        showToast("离线模式已就绪（连网打开一次即可永久缓存施坦威音源）");
+      }
+    });
   }
 
   renderOverview();
