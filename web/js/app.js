@@ -367,11 +367,21 @@ function setupDockControls() {
     const pct = Math.round(ratio * 100);
     if (zoomSlider) zoomSlider.value = String(pct);
     if (zoomReadout) {
-      const vis = keyboardView ? Math.round((keyboardView.scrollerEl?.clientWidth || 1000) / keyboardView.whiteKeyWidth) : 16;
-      zoomReadout.textContent = `${vis}白键`;
+      if (keyboardView?.viewMode === "dual88") {
+        zoomReadout.textContent = "88×2";
+      } else {
+        const vis = keyboardView ? Math.round((keyboardView.scrollerEl?.clientWidth || 1000) / keyboardView.whiteKeyWidth) : 16;
+        zoomReadout.textContent = `${vis}白键`;
+      }
     }
     syncDockCssHeight();
   };
+
+  document.querySelectorAll("[data-dock-kb-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      keyboardView.setViewMode(btn.dataset.dockKbMode);
+    });
+  });
 
   if (zoomSlider) {
     zoomSlider.value = String(Math.round(keyboardView.zoomRatio * 100));
@@ -615,15 +625,30 @@ async function bootstrap() {
     midi,
     {
       minimapEl: document.getElementById("piano-minimap"),
-      onHeightChange: ({ visibleWhiteKeys }) => {
+      onHeightChange: ({ mode, visibleWhiteKeys }) => {
         const readout = document.getElementById("dock-zoom-readout");
-        if (readout && visibleWhiteKeys) {
-          readout.textContent = `${Math.max(7, Math.round(visibleWhiteKeys))}白键`;
+        if (readout) {
+          readout.textContent = mode === "dual88" ? "88×2" : `${Math.max(7, Math.round(visibleWhiteKeys || 16))}白键`;
         }
         syncDockCssHeight();
+        if (stageMod?.scoreMode && stageMod?.pdfDoc) {
+          stageMod._renderPdfPages();
+        }
+      },
+      onModeChange: (mode) => {
+        document.querySelectorAll("[data-dock-kb-mode]").forEach((b) => {
+          b.classList.toggle("is-active", b.dataset.dockKbMode === mode);
+        });
+        stageMod?.syncKeyboardModeUi(mode);
+      },
+      onSustainChange: (payload) => {
+        stageMod?.syncSustainFromKeyboard(payload);
       },
     }
   );
+  document.querySelectorAll("[data-dock-kb-mode]").forEach((b) => {
+    b.classList.toggle("is-active", b.dataset.dockKbMode === keyboardView.viewMode);
+  });
   setupDockControls();
   setupSettingsDialog();
   setupMobileSyncDialog();
@@ -677,7 +702,10 @@ async function bootstrap() {
     midiBridge: midi,
     api,
     onDataChanged: ({ scores, settings, toast, toastKind }) => {
-      if (scores) state.scores = scores;
+      if (scores) {
+        state.scores = scores;
+        stageMod?.setScores(state.scores);
+      }
       if (settings) state.settings = settings;
       if (toast) showToast(toast, toastKind);
     },
@@ -738,13 +766,19 @@ async function bootstrap() {
           url: s.url.startsWith("/") ? apiUrl(s.url) : s.url,
         }));
         state.localSamples = normalizedSamples;
-        audio.loadLocalSamples(normalizedSamples).then((n) => {
-          if (n > 0 && targetProfile === "steinway_grand") {
-            showToast(`🎹 施坦威三角琴音源就绪（${n} 键实录）`);
+        audio.loadLocalSamples(normalizedSamples).then(() => {
+          const sum = audio.getLoadedLayerSummary();
+          if (sum.total > 0 && targetProfile === "steinway_grand") {
+            const label =
+              sum.activeLayers >= 3
+                ? `🎹 施坦威三层力度就绪（pp ${sum.pp} · mf ${sum.mf} · ff ${sum.ff}）`
+                : `🎹 施坦威三角琴音源就绪（${sum.mf} 键实录）`;
+            showToast(label);
           }
         });
       }
 
+      stageMod?.setScores(state.scores);
       quizMod.updateStats(state.quizStats);
       memoryMod.setPieces(state.pieces);
       libraryMod.hydrate({

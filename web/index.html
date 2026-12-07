@@ -78,6 +78,27 @@
           </select>
         </label>
 
+        <div class="mode-seg mode-seg--dock" id="dock-mode-seg" role="group" aria-label="88-key dual vs 1:1 zoom">
+          <button type="button" class="mode-seg__btn" data-dock-kb-mode="dual88" title="Dual-Tier 88 Keys / 双排全 88 键">
+            <svg viewBox="0 0 24 16" width="18" height="12" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+              <rect x="1" y="1" width="22" height="6" rx="1"/>
+              <path d="M4.5 1v3.6M7.5 1v3.6M11.5 1v3.6M14.5 1v3.6M17.5 1v3.6M20 1v3.6" stroke-width="1.4"/>
+              <rect x="1" y="9" width="22" height="6" rx="1"/>
+              <path d="M4.5 9v3.6M7.5 9v3.6M11.5 9v3.6M14.5 9v3.6M17.5 9v3.6M20 9v3.6" stroke-width="1.4"/>
+            </svg>
+            <span class="tabular">88</span>
+          </button>
+          <button type="button" class="mode-seg__btn is-active" data-dock-kb-mode="zoom" title="Proportional Zoom / 等比例大键">
+            <svg viewBox="0 0 24 16" width="18" height="12" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+              <rect x="1" y="1.5" width="22" height="13" rx="1.4"/>
+              <path d="M8.3 1.5v13M15.7 1.5v13"/>
+              <rect x="6.4" y="1.5" width="3.8" height="8" rx="0.7" fill="currentColor"/>
+              <rect x="13.8" y="1.5" width="3.8" height="8" rx="0.7" fill="currentColor"/>
+            </svg>
+            <span class="tabular">1:1</span>
+          </button>
+        </div>
+
         <div class="dock-zoom-group" title="等比例缩放键盘（锁定真琴键长宽比，最高达横屏一半）">
           <button type="button" class="btn btn-subtle btn-xs" id="dock-zoom-minus" aria-label="缩小键盘">−</button>
           <input type="range" id="dock-zoom-slider" min="0" max="100" step="1" value="68" aria-label="等比例键盘缩放" />

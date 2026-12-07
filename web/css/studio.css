@@ -522,6 +522,320 @@ body.view-is-stage.is-pure-stage .workspace-main {
   background: rgba(217, 174, 102, 0.22);
 }
 
+.stage-chord-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.dyn-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 0.88rem;
+  letter-spacing: 0.02em;
+  color: rgba(143, 155, 176, 0.42);
+}
+
+.dyn-meter span {
+  transition: color 130ms var(--ease), text-shadow 130ms var(--ease), transform 130ms var(--ease);
+}
+
+.dyn-meter span[data-dyn="pp"].is-lit {
+  color: #8fd7ff;
+  text-shadow: 0 0 12px rgba(123, 207, 255, 0.72);
+  transform: scale(1.12);
+}
+
+.dyn-meter span[data-dyn="mf"].is-lit {
+  color: #f3f7ff;
+  text-shadow: 0 0 12px rgba(235, 244, 255, 0.65);
+  transform: scale(1.12);
+}
+
+.dyn-meter span[data-dyn="ff"].is-lit {
+  color: #f4c672;
+  text-shadow: 0 0 14px rgba(244, 198, 114, 0.78);
+  transform: scale(1.16);
+}
+
+.jf-pill--icon,
+.jf-chip--icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.jf-pill--serif {
+  font-family: var(--font-serif);
+  font-style: italic;
+  letter-spacing: 0.02em;
+}
+
+.ped-glyph {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 1.02rem;
+  letter-spacing: 0.01em;
+}
+
+/* 全球钢琴手通用图式二段切换器（双排 88 键 vs 单排 1:1） */
+.mode-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(12, 18, 29, 0.82);
+  border: 1px solid rgba(190, 218, 255, 0.16);
+  gap: 2px;
+}
+
+.mode-seg--dock {
+  background: rgba(18, 25, 38, 0.8);
+}
+
+.mode-seg__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease), color 150ms var(--ease);
+}
+
+.mode-seg--xs .mode-seg__btn {
+  padding: 3px 8px;
+  font-size: 0.74rem;
+}
+
+.mode-seg__btn.is-active {
+  background: rgba(123, 207, 255, 0.2);
+  color: #e6f6ff;
+  box-shadow: inset 0 0 0 1px rgba(123, 207, 255, 0.42);
+}
+
+.stage-right-hud {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+/* ---------------- 上半屏双页迷你乐谱架（Score Stand） ---------------- */
+.stage-score-stand {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0;
+  z-index: 2;
+}
+
+.stage-score-stand[hidden] {
+  display: none;
+}
+
+.score-stand-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: rgba(12, 18, 29, 0.72);
+  border: 1px solid rgba(190, 218, 255, 0.12);
+  backdrop-filter: blur(10px);
+}
+
+.score-stand-left,
+.score-stand-mid,
+.score-stand-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.score-select {
+  max-width: 240px;
+  min-width: 150px;
+}
+
+.score-page-readout {
+  font-size: 0.8rem;
+  color: var(--text);
+  min-width: 72px;
+  text-align: center;
+}
+
+.score-stand-pages {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 12px;
+  background: rgba(9, 13, 20, 0.68);
+  border: 1px solid rgba(190, 218, 255, 0.1);
+  padding: 4px;
+}
+
+.score-empty-hint {
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  padding: 16px;
+}
+
+.score-empty-hint p {
+  margin: 4px 0;
+}
+
+.score-canvas-pair {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.score-canvas-pair[hidden] {
+  display: none;
+}
+
+.score-page-slot {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.score-page-slot[hidden] {
+  display: none;
+}
+
+.score-page-slot canvas {
+  display: block;
+  border-radius: 5px;
+  background: #ffffff;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  max-width: 100%;
+  max-height: 100%;
+}
+
+/* ---------------- 上下双排全 88 键布局（高音在上 / 低音在下 + 内置花体 Ped.） ---------------- */
+.piano-dock.is-dual88 .piano-minimap-row {
+  display: none;
+}
+
+.piano-single-shell {
+  width: 100%;
+  height: 100%;
+}
+
+.piano-dual-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 3px 6px 2px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.piano-tier {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+}
+
+.piano-tier--upper {
+  border-bottom: 1px solid rgba(217, 174, 102, 0.25);
+}
+
+.dual-pedal-bay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  padding: 4px 8px 4px 2px;
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+  z-index: 4;
+}
+
+.dual-ped-btn {
+  flex: 1 1 auto;
+  border-radius: 8px;
+  border: 1px solid rgba(217, 174, 102, 0.34);
+  background: linear-gradient(180deg, rgba(24, 30, 44, 0.92) 0%, rgba(13, 17, 26, 0.96) 100%);
+  color: var(--accent-hover);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  touch-action: none;
+  transition: background 110ms var(--ease), border-color 110ms var(--ease), box-shadow 110ms var(--ease), transform 90ms var(--ease);
+}
+
+.dual-ped-btn.is-down {
+  background: linear-gradient(180deg, rgba(217, 174, 102, 0.34) 0%, rgba(178, 132, 62, 0.28) 100%);
+  border-color: var(--accent-hover);
+  color: #fff8e8;
+  box-shadow: 0 0 18px rgba(217, 174, 102, 0.38);
+  transform: translateY(1px);
+}
+
+.ped-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(217, 174, 102, 0.35);
+}
+
+.dual-ped-btn.is-down .ped-led {
+  background: var(--accent-hover);
+  box-shadow: 0 0 10px var(--accent-hover);
+}
+
+.dual-ped-lock {
+  width: 30px;
+  border-radius: 8px;
+  border: 1px solid rgba(190, 218, 255, 0.16);
+  background: rgba(15, 21, 32, 0.88);
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.dual-ped-lock.is-active {
+  color: #fff6e3;
+  border-color: var(--accent);
+  background: rgba(217, 174, 102, 0.24);
+}
+
 .stage-anchor-cluster {
   display: inline-flex;
   align-items: center;

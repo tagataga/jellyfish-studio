@@ -97,12 +97,23 @@ export class PianoAudioEngine {
     this.activeVoices = new Map(); // midi -> Array<voice>
     this.sustainedNotes = new Set();
 
-    // 本地热插拔真实钢琴采样缓冲池（支持 88 键逐键实录 + 渐进并发加载 + iOS 延迟解码兜底）
+    // 本地热插拔真实钢琴三层力度采样池（pp 极弱 / mf 88键全覆盖 / ff 极强）
+    this.sampleLayers = {
+      pp: new Map(),
+      mf: new Map(),
+      ff: new Map(),
+    };
+    this.sampleLayerBanks = {
+      pp: [],
+      mf: [],
+      ff: [],
+    };
     this.sampleBank = [];
-    this.sampleMap = new Map(); // midi -> AudioBuffer
-    this._pendingRawBuffers = new Map(); // midi -> ArrayBuffer（iOS 解锁前兜底）
+    this.sampleMap = this.sampleLayers.mf;
+    this._pendingRawBuffers = new Map(); // `${layer}:${midi}` -> { layer, midi, raw }
     this.samplesLoaded = false;
     this._loadingPromise = null;
+    this.lastDynamicLayer = "mf";
   }
 
   ensureContext() {
@@ -226,48 +237,72 @@ export class PianoAudioEngine {
     if (!this.ctx || this._pendingRawBuffers.size === 0) return;
     const entries = Array.from(this._pendingRawBuffers.entries());
     this._pendingRawBuffers.clear();
-    for (const [midi, raw] of entries) {
+    for (const [, item] of entries) {
       try {
-        const buffer = await this.ctx.decodeAudioData(raw.slice(0));
-        this._registerDecodedSample(midi, buffer);
+        const buffer = await this.ctx.decodeAudioData(item.raw.slice(0));
+        this._registerDecodedSample(item.midi, buffer, item.layer);
       } catch {
         // ignore single decode failure
       }
     }
   }
 
-  _registerDecodedSample(midi, buffer) {
-    this.sampleMap.set(midi, buffer);
-    this.sampleBank = Array.from(this.sampleMap.entries())
+  _registerDecodedSample(midi, buffer, layer = "mf") {
+    const l = this.sampleLayers[layer] ? layer : "mf";
+    this.sampleLayers[l].set(midi, buffer);
+    this.sampleLayerBanks[l] = Array.from(this.sampleLayers[l].entries())
       .map(([m, buf]) => ({ midi: m, buffer: buf }))
       .sort((a, b) => a.midi - b.midi);
-    this.samplesLoaded = this.sampleBank.length > 0;
+    if (l === "mf") {
+      this.sampleBank = this.sampleLayerBanks.mf;
+    }
+    this.samplesLoaded =
+      this.sampleLayerBanks.mf.length > 0 ||
+      this.sampleLayerBanks.pp.length > 0 ||
+      this.sampleLayerBanks.ff.length > 0;
+  }
+
+  getLoadedLayerSummary() {
+    const pp = this.sampleLayers.pp.size;
+    const mf = this.sampleLayers.mf.size;
+    const ff = this.sampleLayers.ff.size;
+    const activeLayers = (pp > 0 ? 1 : 0) + (mf > 0 ? 1 : 0) + (ff > 0 ? 1 : 0);
+    return { pp, mf, ff, total: pp + mf + ff, activeLayers };
   }
 
   /**
-   * 并发渐进加载本地真实施坦威钢琴采样（按距离中央 C4 由近到远优先加载，不阻塞弹奏）
+   * 并发渐进加载施坦威三层力度采样（先核心 mf 中音区秒响，再补齐 pp / ff 真实力度层）
    */
   async loadLocalSamples(sampleList, onProgress = null) {
     if (!Array.isArray(sampleList) || sampleList.length === 0) {
-      return this.sampleBank.length;
-    }
-    if (this.sampleBank.length >= sampleList.length) {
-      return this.sampleBank.length;
+      return this.getLoadedLayerSummary().total;
     }
     if (this._loadingPromise) {
       return this._loadingPromise;
     }
 
+    const layerPriority = { mf: 0, pp: 1, ff: 2 };
     const jobs = sampleList
-      .map((item) => ({ midi: noteNameToMidi(item.name), url: item.url }))
-      .filter((x) => x.midi !== null && x.url && !this.sampleMap.has(x.midi))
-      .sort((a, b) => Math.abs(a.midi - 60) - Math.abs(b.midi - 60));
+      .map((item) => {
+        const layer = item.layer && this.sampleLayers[item.layer] ? item.layer : "mf";
+        return { midi: noteNameToMidi(item.name), url: item.url, layer };
+      })
+      .filter((x) => x.midi !== null && x.url && !this.sampleLayers[x.layer].has(x.midi))
+      .sort((a, b) => {
+        // 先让核心中音区（C3..C6）的 mf 优先秒开，随后 pp/ff 与两端音区并发跟上
+        const aCore = a.layer === "mf" && a.midi >= 48 && a.midi <= 84 ? 0 : 1;
+        const bCore = b.layer === "mf" && b.midi >= 48 && b.midi <= 84 ? 0 : 1;
+        if (aCore !== bCore) return aCore - bCore;
+        const pa = layerPriority[a.layer] ?? 1;
+        const pb = layerPriority[b.layer] ?? 1;
+        if (pa !== pb) return pa - pb;
+        return Math.abs(a.midi - 60) - Math.abs(b.midi - 60);
+      });
 
-    if (jobs.length === 0) return this.sampleBank.length;
+    if (jobs.length === 0) return this.getLoadedLayerSummary().total;
 
     this._loadingPromise = (async () => {
       const ctx = this.ensureContext();
-      let done = this.sampleMap.size;
       const total = sampleList.length;
       let cursor = 0;
       const concurrency = 6;
@@ -282,18 +317,20 @@ export class PianoAudioEngine {
             const arr = await res.arrayBuffer();
             try {
               const buffer = await ctx.decodeAudioData(arr.slice(0));
-              this._registerDecodedSample(job.midi, buffer);
+              this._registerDecodedSample(job.midi, buffer, job.layer);
             } catch {
-              // 若 iOS Safari 在用户首次手势前暂拒解码，则暂存原始字节，首次点击即刻解码
-              this._pendingRawBuffers.set(job.midi, arr);
+              this._pendingRawBuffers.set(`${job.layer}:${job.midi}`, {
+                layer: job.layer,
+                midi: job.midi,
+                raw: arr,
+              });
             }
           } catch {
             // 忽略单个文件网络异常
           } finally {
-            done += 1;
             if (typeof onProgress === "function") {
               try {
-                onProgress(this.sampleMap.size, total);
+                onProgress(this.getLoadedLayerSummary(), total);
               } catch {
                 // ignore
               }
@@ -304,7 +341,7 @@ export class PianoAudioEngine {
 
       await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, () => worker()));
       this._loadingPromise = null;
-      return this.sampleBank.length;
+      return this.getLoadedLayerSummary().total;
     })();
 
     return this._loadingPromise;
@@ -462,48 +499,83 @@ export class PianoAudioEngine {
     this.activeVoices.set(midi, list.filter((v) => !v.released));
   }
 
+  _lookupLayerBuffer(layer, midi) {
+    const map = this.sampleLayers[layer];
+    const bank = this.sampleLayerBanks[layer];
+    if (!bank || bank.length === 0) return null;
+    const exact = map.get(midi);
+    if (exact) {
+      return { buffer: exact, playbackRate: this.tuningA4 / 440 };
+    }
+    let nearest = bank[0];
+    let minDiff = Math.abs(midi - nearest.midi);
+    for (const s of bank) {
+      const d = Math.abs(midi - s.midi);
+      if (d < minDiff) {
+        minDiff = d;
+        nearest = s;
+      }
+    }
+    return {
+      buffer: nearest.buffer,
+      playbackRate: Math.pow(2, (midi - nearest.midi) / 12) * (this.tuningA4 / 440),
+    };
+  }
+
+  _computeVelocityMix(vel) {
+    const hasPP = this.sampleLayerBanks.pp.length > 0;
+    const hasMF = this.sampleLayerBanks.mf.length > 0;
+    const hasFF = this.sampleLayerBanks.ff.length > 0;
+
+    // 真实三层施坦威等功率交叉淡变（pp <= 0.36 | 0.36..0.54 淡变 | mf 0.54..0.72 | 0.72..0.88 淡变 | ff >= 0.88）
+    if (hasPP && hasMF && hasFF) {
+      if (vel <= 0.36) return [{ layer: "pp", weight: 1.0, cal: 1.55 }];
+      if (vel < 0.54) {
+        const t = (vel - 0.36) / 0.18;
+        return [
+          { layer: "pp", weight: Math.cos(t * Math.PI * 0.5), cal: 1.55 },
+          { layer: "mf", weight: Math.sin(t * Math.PI * 0.5), cal: 2.35 },
+        ];
+      }
+      if (vel <= 0.72) return [{ layer: "mf", weight: 1.0, cal: 2.35 }];
+      if (vel < 0.88) {
+        const t = (vel - 0.72) / 0.16;
+        return [
+          { layer: "mf", weight: Math.cos(t * Math.PI * 0.5), cal: 2.35 },
+          { layer: "ff", weight: Math.sin(t * Math.PI * 0.5), cal: 1.45 },
+        ];
+      }
+      return [{ layer: "ff", weight: 1.0, cal: 1.45 }];
+    }
+
+    if (hasMF) return [{ layer: "mf", weight: 1.0, cal: 2.45 }];
+    if (hasPP) return [{ layer: "pp", weight: 1.0, cal: 1.8 }];
+    return [{ layer: "ff", weight: 1.0, cal: 1.4 }];
+  }
+
   _triggerSampleVoice(midi, vel, now) {
     const ctx = this.ctx;
-    let buffer = this.sampleMap.get(midi);
-    let playbackRate = this.tuningA4 / 440;
+    const mix = this._computeVelocityMix(vel);
+    this.lastDynamicLayer = vel < 0.44 ? "pp" : vel > 0.78 ? "ff" : "mf";
 
-    if (!buffer) {
-      let nearest = this.sampleBank[0];
-      let minDiff = Math.abs(midi - nearest.midi);
-      for (const s of this.sampleBank) {
-        const d = Math.abs(midi - s.midi);
-        if (d < minDiff) {
-          minDiff = d;
-          nearest = s;
-        }
-      }
-      buffer = nearest.buffer;
-      playbackRate = Math.pow(2, (midi - nearest.midi) / 12) * (this.tuningA4 / 440);
-    }
-
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    if (Math.abs(playbackRate - 1.0) > 0.0001) {
-      src.playbackRate.value = playbackRate;
-    }
-
-    // 力度动态低通滤波：轻触温润丝绒，强奏全频段清亮通透
+    // 若已启用真实三层采样，滤镜开放度更自然保留真实录音泛音；单层兜底时加更多力度低通模拟
+    const isMultiLayer = this.sampleLayerBanks.pp.length > 0 && this.sampleLayerBanks.ff.length > 0;
     const toneFilter = ctx.createBiquadFilter();
     toneFilter.type = "lowpass";
-    toneFilter.frequency.setValueAtTime(1400 + Math.pow(vel, 1.3) * 14500, now);
+    const cutoff = isMultiLayer
+      ? 3600 + Math.pow(vel, 1.05) * 14500
+      : 1400 + Math.pow(vel, 1.3) * 14500;
+    toneFilter.frequency.setValueAtTime(Math.min(18500, cutoff), now);
     toneFilter.Q.value = 0.5;
 
-    // 针对 University of Iowa 施坦威实录电平进行均衡增益校准（柔和压缩器护航防削波）
     const pitchNorm = (midi - 21) / 87;
-    const registerComp = 1.0 + (pitchNorm > 0.72 ? (pitchNorm - 0.72) * 0.8 : 0);
+    const registerComp = 1.0 + (pitchNorm > 0.72 ? (pitchNorm - 0.72) * 0.75 : 0);
     const voiceGain = ctx.createGain();
-    const targetGain = 2.45 * registerComp * Math.pow(vel, 1.32);
+    const dynEnv = Math.pow(vel, isMultiLayer ? 1.08 : 1.32);
     voiceGain.gain.setValueAtTime(0.0005, now);
-    voiceGain.gain.linearRampToValueAtTime(targetGain, now + 0.004);
+    voiceGain.gain.linearRampToValueAtTime(registerComp * dynEnv, now + 0.004);
 
-    src.connect(toneFilter);
     toneFilter.connect(voiceGain);
-
     let outNode = voiceGain;
     if (ctx.createStereoPanner) {
       const panner = ctx.createStereoPanner();
@@ -514,9 +586,27 @@ export class PianoAudioEngine {
     outNode.connect(this.dryGain);
     outNode.connect(this.wetGain);
 
-    src.start(now);
-    const voice = { voiceGain, nodes: [src], released: false };
-    src.onended = () => {
+    const nodes = [];
+    for (const part of mix) {
+      if (part.weight < 0.02) continue;
+      const found = this._lookupLayerBuffer(part.layer, midi);
+      if (!found) continue;
+      const src = ctx.createBufferSource();
+      src.buffer = found.buffer;
+      if (Math.abs(found.playbackRate - 1.0) > 0.0001) {
+        src.playbackRate.value = found.playbackRate;
+      }
+      const layerGain = ctx.createGain();
+      layerGain.gain.value = part.weight * part.cal;
+      src.connect(layerGain);
+      layerGain.connect(toneFilter);
+      src.start(now);
+      nodes.push(src);
+    }
+
+    if (nodes.length === 0) return;
+    const voice = { voiceGain, nodes, released: false };
+    nodes[0].onended = () => {
       voice.released = true;
     };
     this._pushVoice(midi, voice);

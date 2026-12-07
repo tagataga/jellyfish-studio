@@ -1,30 +1,32 @@
 /**
- * Jellyfish Studio · 等比例黄金长宽比 88 键施坦威交互键盘（A0=21 ~ C8=108）
- * - 严格锁定白键高宽比（ASPECT = 5.0），缩放时高度与宽度完全同步等比放大，杜绝“面条琴键”
- * - 横屏最高可平滑放大至屏幕约 50% 高度，在 12.9" iPad Pro 上逼近真琴键距
+ * Jellyfish Studio · 双模态 88 键施坦威交互键盘（A0=21 ~ C8=108）
+ * 模式 1（zoom）：单排严格等比例锁定（WHITE_KEY_ASPECT = 4.85），最高平滑放大至横屏 50% 高度，附带 88 键全景导览条
+ * 模式 2（dual88）：上下两排全 88 键模式（上排 C4–C8 高音 29 白键 / 下排 A0–B3 低音 23 白键，两排白键严格等宽，
+ *                 下排左侧内置一体成型花体 Ped. 延音踏板，零横向滚动、双手全音域直弹）
  * - 还原真琴黑键非对称物理偏移（C#/D# 与 F#/G#/A#）
- * - 原生 PointerId 多指独立追踪（10 指和弦无丢音）+ 可选滑奏 + 杠杆 Y 轴力度模拟
- * - 独立 88 键极简缩略导览条（Minimap Scrubber），弹琴与切换音区物理分离、零误触
+ * - 10 指独立 PointerId 多点触控 + 杠杆 Y 轴力度 + 可选滑奏 + 防误触滚屏
  */
 
 import { midiToNoteName } from "./audio-engine.js";
 
 const BLACK_PITCH_CLASSES = new Set([1, 3, 6, 8, 10]);
 
-// 真钢琴黑键相对相邻白键缝隙的微偏移（按白键宽的比例）
 const BLACK_KEY_OFFSETS = {
-  1: -0.075, // C# 略偏左
-  3: 0.075,  // D# 略偏右
-  6: -0.095, // F# 略偏左
-  8: 0.0,    // G# 居中
-  10: 0.095, // A# 略偏右
+  1: -0.075, // C#
+  3: 0.075,  // D#
+  6: -0.095, // F#
+  8: 0.0,    // G#
+  10: 0.095, // A#
 };
 
-// 锁定白键高宽比（白键高 / 白键宽 = 4.85，兼顾真琴修长美感与 iPad 触控落指稳健度）
 const WHITE_KEY_ASPECT = 4.85;
 const WHITE_KEY_COUNT = 52;
+const DUAL_UPPER_WHITE_COUNT = 29; // C4 (60) .. C8 (108)
+const DUAL_LOWER_WHITE_COUNT = 23; // A0 (21) .. B3 (59)
 const MIN_KEY_HEIGHT = 114;
+
 const ZOOM_STORAGE_KEY = "jellyfish_keyboard_zoom_v1";
+const MODE_STORAGE_KEY = "jellyfish_keyboard_mode_v1";
 
 export class PianoKeyboardView {
   constructor(container, midiBridge, options = {}) {
@@ -32,6 +34,8 @@ export class PianoKeyboardView {
     this.midi = midiBridge;
     this.minimapEl = options.minimapEl || null;
     this.onHeightChange = options.onHeightChange || null;
+    this.onModeChange = options.onModeChange || null;
+    this.onSustainChange = options.onSustainChange || null;
 
     this.keyEls = new Map(); // midi -> HTMLElement
     this.activePointers = new Map(); // pointerId -> { midi, el }
@@ -41,10 +45,15 @@ export class PianoKeyboardView {
     this.glissandoEnabled = true;
     this.leverVelocityEnabled = true;
 
-    // 缩放比例 0..1（0 = 紧凑 114px，1 = 横屏半屏约 50% 视口高度）
+    this.viewMode = this._loadSavedMode(); // 'zoom' | 'dual88'
     this.zoomRatio = this._loadSavedZoom();
-    this.currentHeight = 148;
-    this.whiteKeyWidth = this.currentHeight / WHITE_KEY_ASPECT;
+    this.currentHeight = 180;
+    this.whiteKeyWidth = 38;
+
+    this.sustainLocked = false;
+    this.sustainMomentary = false;
+    this._inlineSustainBtn = null;
+    this._inlineSustainLock = null;
 
     this.scrollerEl = this.container.parentElement;
     this._minimapThumb = null;
@@ -57,11 +66,20 @@ export class PianoKeyboardView {
     this._bindGlobalPointerLifecycle();
     this._bindScrollerSync();
 
-    // 初始应用尺寸
-    this.applyZoom(this.zoomRatio, { preserveCenter: false, save: false });
+    this.applyLayout({ preserveCenter: false, save: false });
     window.addEventListener("resize", () => {
-      this.applyZoom(this.zoomRatio, { preserveCenter: true, save: false });
+      this.applyLayout({ preserveCenter: true, save: false });
     });
+  }
+
+  _loadSavedMode() {
+    try {
+      const m = localStorage.getItem(MODE_STORAGE_KEY);
+      if (m === "dual88" || m === "zoom") return m;
+    } catch {
+      // ignore
+    }
+    return "zoom";
   }
 
   _loadSavedZoom() {
@@ -74,7 +92,6 @@ export class PianoKeyboardView {
     } catch {
       // ignore
     }
-    // 横屏 iPad / 大屏默认展开到舒适的大尺寸（约 68% 缩放，随时可一键拉满半屏）
     const isLandscape = window.innerWidth > window.innerHeight && window.innerWidth >= 820;
     return isLandscape ? 0.68 : 0.25;
   }
@@ -82,28 +99,89 @@ export class PianoKeyboardView {
   getMaxKeyHeight() {
     const vh = window.innerHeight || 800;
     const isLandscape = window.innerWidth >= window.innerHeight;
-    // 横屏最大约占屏幕一半（减去极窄导览条后琴键区可达 ~46-50% 屏高），竖屏先保守控制在 34%
     const maxRatio = isLandscape ? 0.48 : 0.34;
     return Math.max(210, Math.min(460, Math.round(vh * maxRatio)));
   }
 
-  /**
-   * 等比例缩放键盘（0..1），严格锁定长宽比并以当前视口中心音高为锚点
-   */
+  setViewMode(mode, { save = true } = {}) {
+    const next = mode === "dual88" ? "dual88" : "zoom";
+    if (this.viewMode === next) {
+      this.applyLayout({ preserveCenter: false, save: false });
+      return;
+    }
+    this.viewMode = next;
+    if (save) {
+      try {
+        localStorage.setItem(MODE_STORAGE_KEY, next);
+      } catch {
+        // ignore
+      }
+    }
+    this.render();
+    this.applyLayout({ preserveCenter: false, save: false });
+    if (next === "zoom") {
+      window.setTimeout(() => this.centerMiddleC(false), 30);
+    }
+    this.onModeChange?.(next);
+  }
+
   applyZoom(ratio, { preserveCenter = true, save = true } = {}) {
     const clamped = Math.max(0, Math.min(1, Number(ratio)));
-    const scroller = this.scrollerEl;
+    this.zoomRatio = clamped;
+    if (save) {
+      try {
+        localStorage.setItem(ZOOM_STORAGE_KEY, clamped.toFixed(3));
+      } catch {
+        // ignore
+      }
+    }
+    this.applyLayout({ preserveCenter, save: false });
+  }
 
-    // 缩放前记录当前视口中心对应的归一化轨道位置（0..1）
+  applyLayout({ preserveCenter = true, save = false } = {}) {
+    const scroller = this.scrollerEl;
+    const dock = document.getElementById("piano-dock");
+    dock?.classList.toggle("is-dual88", this.viewMode === "dual88");
+
+    if (this.viewMode === "dual88") {
+      const vw = scroller?.clientWidth || window.innerWidth || 1024;
+      const vh = window.innerHeight || 800;
+      const isLandscape = window.innerWidth >= window.innerHeight;
+      // 上下两排总高度也支持缩放滑块平滑调节（紧凑 196px ~ 横屏半屏 46% 高度），方便上半屏灵活放双页乐谱
+      const minTotal = isLandscape ? 204 : 186;
+      const maxTotal = Math.max(260, Math.min(440, Math.round(vh * (isLandscape ? 0.46 : 0.38))));
+      const totalH = Math.round(minTotal + (maxTotal - minTotal) * this.zoomRatio);
+      const whiteW = vw / DUAL_UPPER_WHITE_COUNT;
+
+      this.currentHeight = totalH;
+      this.whiteKeyWidth = whiteW;
+
+      this.container.style.height = `${totalH}px`;
+      this.container.style.width = "100%";
+      this.container.style.minWidth = "100%";
+      this.container.style.setProperty("--white-key-w", `${whiteW.toFixed(2)}px`);
+      this.container.style.setProperty("--key-h", `${Math.round(totalH / 2)}px`);
+
+      if (scroller) scroller.scrollLeft = 0;
+      this.onHeightChange?.({
+        mode: "dual88",
+        ratio: this.zoomRatio,
+        height: totalH,
+        whiteWidth: whiteW,
+        visibleWhiteKeys: 52,
+      });
+      return;
+    }
+
+    // 单排严格等比例模式（Aspect-Ratio Locked）
     let centerFraction = 0.5;
     if (preserveCenter && scroller && this.container.offsetWidth > 0) {
       const oldCenter = scroller.scrollLeft + scroller.clientWidth / 2;
       centerFraction = Math.max(0, Math.min(1, oldCenter / this.container.offsetWidth));
     }
 
-    this.zoomRatio = clamped;
     const maxH = this.getMaxKeyHeight();
-    const keyHeight = Math.round(MIN_KEY_HEIGHT + (maxH - MIN_KEY_HEIGHT) * clamped);
+    const keyHeight = Math.round(MIN_KEY_HEIGHT + (maxH - MIN_KEY_HEIGHT) * this.zoomRatio);
     const whiteW = keyHeight / WHITE_KEY_ASPECT;
     const trackWidth = Math.round(whiteW * WHITE_KEY_COUNT);
 
@@ -123,21 +201,20 @@ export class PianoKeyboardView {
 
     if (save) {
       try {
-        localStorage.setItem(ZOOM_STORAGE_KEY, clamped.toFixed(3));
+        localStorage.setItem(ZOOM_STORAGE_KEY, this.zoomRatio.toFixed(3));
       } catch {
         // ignore
       }
     }
 
     this._updateMinimapViewport();
-    if (typeof this.onHeightChange === "function") {
-      this.onHeightChange({
-        ratio: clamped,
-        height: keyHeight,
-        whiteWidth: whiteW,
-        visibleWhiteKeys: scroller ? scroller.clientWidth / whiteW : 16,
-      });
-    }
+    this.onHeightChange?.({
+      mode: "zoom",
+      ratio: this.zoomRatio,
+      height: keyHeight,
+      whiteWidth: whiteW,
+      visibleWhiteKeys: scroller ? scroller.clientWidth / whiteW : 16,
+    });
   }
 
   setGlissando(flag) {
@@ -148,37 +225,39 @@ export class PianoKeyboardView {
     this.leverVelocityEnabled = Boolean(flag);
   }
 
-  render() {
-    this.container.innerHTML = "";
+  syncExternalSustain(down, locked = null) {
+    if (locked !== null) this.sustainLocked = Boolean(locked);
+    this._inlineSustainBtn?.classList.toggle("is-down", Boolean(down || this.sustainLocked));
+    this._inlineSustainLock?.classList.toggle("is-active", this.sustainLocked);
+  }
+
+  _buildKeyRangeTrack(startMidi, endMidi, totalColumns, startColOffset = 0) {
     const track = document.createElement("div");
     track.className = "piano-track";
 
     const whiteMidis = [];
-    for (let m = 21; m <= 108; m++) {
+    for (let m = startMidi; m <= endMidi; m++) {
       if (!BLACK_PITCH_CLASSES.has(m % 12)) {
         whiteMidis.push(m);
       }
     }
-    const whiteCount = whiteMidis.length;
-    const whiteIndexByMidi = new Map(whiteMidis.map((m, idx) => [m, idx]));
-    const whitePct = 100 / whiteCount;
+    const whiteIndexByMidi = new Map(whiteMidis.map((m, idx) => [m, idx + startColOffset]));
+    const whitePct = 100 / totalColumns;
 
-    // 绘制 52 个白键
     for (const m of whiteMidis) {
-      const idx = whiteIndexByMidi.get(m);
+      const colIdx = whiteIndexByMidi.get(m);
       const key = document.createElement("button");
       key.type = "button";
       key.className = "piano-key piano-key--white";
       key.dataset.midi = String(m);
-      key.style.left = `${idx * whitePct}%`;
+      key.style.left = `${colIdx * whitePct}%`;
       key.style.width = `${whitePct}%`;
 
       const noteName = midiToNoteName(m);
       key.setAttribute("aria-label", noteName);
-
       if (m === 21) {
         key.dataset.special = "page-turn";
-        key.title = "A0（最低音：阅读 PDF 时轻按可翻页）";
+        key.title = "A0";
       } else if (m === 60) {
         key.classList.add("piano-key--middle-c");
       }
@@ -195,20 +274,19 @@ export class PianoKeyboardView {
       this.keyEls.set(m, key);
     }
 
-    // 绘制 36 个黑键（含真琴非对称偏移）
     const blackPct = whitePct * 0.60;
-    for (let m = 21; m <= 108; m++) {
+    for (let m = startMidi; m <= endMidi; m++) {
       const pc = m % 12;
       if (!BLACK_PITCH_CLASSES.has(pc)) continue;
-      const prevWhiteIdx = whiteIndexByMidi.get(m - 1);
-      if (prevWhiteIdx === undefined) continue;
+      const prevColIdx = whiteIndexByMidi.get(m - 1);
+      if (prevColIdx === undefined) continue;
 
       const key = document.createElement("button");
       key.type = "button";
       key.className = "piano-key piano-key--black";
       key.dataset.midi = String(m);
       const offsetRatio = BLACK_KEY_OFFSETS[pc] || 0;
-      const seamCenter = (prevWhiteIdx + 1) * whitePct;
+      const seamCenter = (prevColIdx + 1) * whitePct;
       key.style.left = `${seamCenter - blackPct / 2 + offsetRatio * whitePct}%`;
       key.style.width = `${blackPct}%`;
       key.setAttribute("aria-label", midiToNoteName(m));
@@ -221,13 +299,98 @@ export class PianoKeyboardView {
       this.keyEls.set(m, key);
     }
 
-    // 统一在轨道层处理多指 PointerEvent，性能极佳且支持 10 指并发 + 滑奏
-    track.addEventListener("pointerdown", (e) => this._handlePointerDown(e));
-    track.addEventListener("pointermove", (e) => this._handlePointerMove(e));
-    track.addEventListener("contextmenu", (e) => e.preventDefault());
+    return track;
+  }
 
-    this.trackEl = track;
-    this.container.appendChild(track);
+  render() {
+    this.container.innerHTML = "";
+    this.keyEls.clear();
+    this._inlineSustainBtn = null;
+    this._inlineSustainLock = null;
+
+    const root = document.createElement("div");
+    root.className = this.viewMode === "dual88" ? "piano-dual-shell" : "piano-single-shell";
+
+    if (this.viewMode === "dual88") {
+      // 上排：高音右手区 C4..C8（29 白键，100% 宽度）
+      const upperRow = document.createElement("div");
+      upperRow.className = "piano-tier piano-tier--upper";
+      const upperTrack = this._buildKeyRangeTrack(60, 108, DUAL_UPPER_WHITE_COUNT, 0);
+      upperRow.appendChild(upperTrack);
+
+      // 下排：低音左手区 A0..B3（23 白键，严格与上排等宽），左侧 6 白键空位做成内置花体 Ped. 延音踏板
+      const lowerRow = document.createElement("div");
+      lowerRow.className = "piano-tier piano-tier--lower";
+      const padCols = DUAL_UPPER_WHITE_COUNT - DUAL_LOWER_WHITE_COUNT; // 6 cols
+      const lowerTrack = this._buildKeyRangeTrack(21, 59, DUAL_UPPER_WHITE_COUNT, padCols);
+
+      const pedalBay = document.createElement("div");
+      pedalBay.className = "dual-pedal-bay";
+      pedalBay.style.width = `${(padCols / DUAL_UPPER_WHITE_COUNT) * 100}%`;
+      pedalBay.innerHTML = `
+        <button type="button" class="dual-ped-btn" aria-label="Sustain Pedal">
+          <span class="ped-glyph">Ped.</span>
+          <span class="ped-led"></span>
+        </button>
+        <button type="button" class="dual-ped-lock" title="Hold Ped." aria-label="Lock Sustain">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5">
+            <rect x="3.5" y="7.2" width="9" height="6.8" rx="1.8"/>
+            <path d="M5.5 7.2V5.1a2.5 2.5 0 0 1 5 0v2.1"/>
+          </svg>
+        </button>
+      `;
+
+      const pedBtn = pedalBay.querySelector(".dual-ped-btn");
+      const pedLock = pedalBay.querySelector(".dual-ped-lock");
+      this._inlineSustainBtn = pedBtn;
+      this._inlineSustainLock = pedLock;
+
+      const emitSustain = () => {
+        const down = this.sustainLocked || this.sustainMomentary;
+        this.syncExternalSustain(down, this.sustainLocked);
+        this.onSustainChange?.({ down, locked: this.sustainLocked });
+      };
+
+      pedBtn.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        try {
+          pedBtn.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        this.sustainMomentary = true;
+        emitSustain();
+      });
+      const stopPed = (e) => {
+        e.stopPropagation();
+        if (!this.sustainMomentary) return;
+        this.sustainMomentary = false;
+        emitSustain();
+      };
+      pedBtn.addEventListener("pointerup", stopPed);
+      pedBtn.addEventListener("pointercancel", stopPed);
+      pedLock.addEventListener("pointerdown", (e) => e.stopPropagation());
+      pedLock.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.sustainLocked = !this.sustainLocked;
+        emitSustain();
+      });
+
+      lowerTrack.appendChild(pedalBay);
+      lowerRow.appendChild(lowerTrack);
+      root.append(upperRow, lowerRow);
+    } else {
+      const singleTrack = this._buildKeyRangeTrack(21, 108, WHITE_KEY_COUNT, 0);
+      root.appendChild(singleTrack);
+    }
+
+    root.addEventListener("pointerdown", (e) => this._handlePointerDown(e));
+    root.addEventListener("pointermove", (e) => this._handlePointerMove(e));
+    root.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    this.trackEl = root;
+    this.container.appendChild(root);
     this.refreshKeyboardHints();
   }
 
@@ -240,12 +403,12 @@ export class PianoKeyboardView {
   }
 
   _calcVelocity(keyEl, clientY) {
-    if (!this.leverVelocityEnabled) return 0.78;
+    if (!this.leverVelocityEnabled) return 0.68;
     const rect = keyEl.getBoundingClientRect();
-    if (!rect.height) return 0.78;
-    // 杠杆物理模拟：越靠近琴键外沿（底部）力度越饱满，越靠近根部（顶部）越轻柔细腻
-    const relY = Math.max(0.05, Math.min(1, (clientY - rect.top) / rect.height));
-    return Math.max(0.22, Math.min(0.98, 0.24 + Math.pow(relY, 0.92) * 0.74));
+    if (!rect.height) return 0.68;
+    // 杠杆物理映射：顶部 0..30% 触发真实施坦威 pp 极弱，中部触发 mf，外沿底部触发 ff 强奏！
+    const relY = Math.max(0.02, Math.min(1, (clientY - rect.top) / rect.height));
+    return Math.max(0.16, Math.min(0.98, 0.16 + Math.pow(relY, 0.96) * 0.82));
   }
 
   _pressNote(midi, vel) {
@@ -317,7 +480,6 @@ export class PianoKeyboardView {
     const bar = document.createElement("div");
     bar.className = "minimap-keys";
 
-    // 绘制极简 88 键缩略纹理（纯白/黑竖线，轻量高清）
     const whitePct = 100 / WHITE_KEY_COUNT;
     let wIdx = 0;
     for (let m = 21; m <= 108; m++) {
@@ -397,11 +559,7 @@ export class PianoKeyboardView {
 
   _bindScrollerSync() {
     if (!this.scrollerEl) return;
-    this.scrollerEl.addEventListener(
-      "scroll",
-      () => this._updateMinimapViewport(),
-      { passive: true }
-    );
+    this.scrollerEl.addEventListener("scroll", () => this._updateMinimapViewport(), { passive: true });
   }
 
   _updateMinimapViewport() {
@@ -461,6 +619,7 @@ export class PianoKeyboardView {
   }
 
   centerOnMidi(midi, smooth = true) {
+    if (this.viewMode === "dual88") return;
     const scroller = this.scrollerEl;
     if (!scroller) return;
     const el = this.keyEls.get(midi);

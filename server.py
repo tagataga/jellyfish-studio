@@ -112,15 +112,32 @@ def scan_local_samples() -> list[dict[str, str]]:
     if not SAMPLES_DIR.exists():
         return []
     found = []
+    # 主力 mf 层（根目录 88 键全覆盖）
     for ext in ("*.mp3", "*.ogg", "*.wav", "*.flac"):
         for p in sorted(SAMPLES_DIR.glob(ext)):
             found.append(
                 {
                     "name": p.stem,
                     "filename": p.name,
+                    "layer": "mf",
                     "url": f"assets/samples/{quote(p.name)}",
                 }
             )
+    # 扩展真实力度层（pp 极弱 / ff 极强）
+    for layer in ("pp", "ff"):
+        sub = SAMPLES_DIR / layer
+        if not sub.exists() or not sub.is_dir():
+            continue
+        for ext in ("*.mp3", "*.ogg", "*.wav", "*.flac"):
+            for p in sorted(sub.glob(ext)):
+                found.append(
+                    {
+                        "name": p.stem,
+                        "filename": p.name,
+                        "layer": layer,
+                        "url": f"assets/samples/{layer}/{quote(p.name)}",
+                    }
+                )
     return found
 
 
