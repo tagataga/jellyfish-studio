@@ -569,7 +569,7 @@ body.view-is-stage.is-pure-stage .workspace-main {
 
 .stage-bottom-hud {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
   z-index: 3;
@@ -578,61 +578,76 @@ body.view-is-stage.is-pure-stage .workspace-main {
 
 .sustain-cluster {
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  align-items: stretch;
+  gap: 8px;
 }
 
 .sustain-pedal-btn {
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 9px 18px;
-  border-radius: 999px;
-  border: 1px solid rgba(217, 174, 102, 0.28);
-  background: rgba(18, 23, 34, 0.78);
-  color: var(--text);
-  font-size: 0.84rem;
+  justify-content: center;
+  gap: 6px;
+  min-width: clamp(132px, 14vw, 184px);
+  height: clamp(54px, 7.2dvh, 76px);
+  padding: 10px 22px;
+  border-radius: 14px;
+  border: 1px solid rgba(217, 174, 102, 0.34);
+  background: linear-gradient(180deg, rgba(22, 29, 43, 0.86) 0%, rgba(12, 16, 25, 0.92) 100%);
+  color: var(--accent-hover);
+  font-size: 1.05rem;
   font-weight: 500;
   cursor: pointer;
   touch-action: none;
-  backdrop-filter: blur(10px);
-  transition: background-color 120ms var(--ease), border-color 120ms var(--ease), box-shadow 120ms var(--ease), transform 100ms var(--ease);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 240, 210, 0.08);
+  transition: background 110ms var(--ease), border-color 110ms var(--ease), box-shadow 110ms var(--ease), transform 90ms var(--ease);
+}
+
+.sustain-pedal-btn .ped-glyph {
+  font-size: 1.25rem;
+  line-height: 1;
 }
 
 .sustain-pedal-btn.is-down {
-  background: rgba(217, 174, 102, 0.24);
+  background: linear-gradient(180deg, rgba(217, 174, 102, 0.32) 0%, rgba(176, 130, 58, 0.26) 100%);
   border-color: var(--accent-hover);
-  color: #fff6e3;
-  box-shadow: 0 0 22px rgba(217, 174, 102, 0.34);
-  transform: translateY(1px);
+  color: #fff8e8;
+  box-shadow: 0 0 26px rgba(217, 174, 102, 0.4), inset 0 2px 8px rgba(0, 0, 0, 0.25);
+  transform: translateY(1.5px);
 }
 
 .sustain-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: rgba(217, 174, 102, 0.45);
+  background: rgba(217, 174, 102, 0.42);
 }
 
 .sustain-pedal-btn.is-down .sustain-dot {
   background: var(--accent-hover);
-  box-shadow: 0 0 10px var(--accent-hover);
+  box-shadow: 0 0 12px var(--accent-hover);
 }
 
 .sustain-lock-btn {
-  padding: 9px 12px;
-  border-radius: 999px;
-  border: 1px solid rgba(190, 218, 255, 0.14);
-  background: rgba(16, 22, 33, 0.7);
+  width: 44px;
+  border-radius: 14px;
+  border: 1px solid rgba(190, 218, 255, 0.16);
+  background: rgba(15, 21, 32, 0.82);
   color: var(--text-muted);
-  font-size: 0.8rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 .sustain-lock-btn.is-active {
   color: #fff6e3;
   border-color: var(--accent);
-  background: rgba(217, 174, 102, 0.22);
+  background: rgba(217, 174, 102, 0.24);
 }
 
 .stage-chord-row {
