@@ -11,7 +11,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=2" />
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=2" />
-  <title>Jellyfish Studio · 施坦威演奏台与古典练琴工作室</title>
+  <title>Jellyfish Studio · 施坦威演奏台</title>
   <link rel="stylesheet" href="css/studio.css" />
 </head>
 <body class="view-is-stage">
@@ -33,19 +33,8 @@
         <span class="brand__title">Jellyfish Studio</span>
       </div>
 
-      <nav class="main-nav" aria-label="主工作区导航">
-        <button type="button" class="nav-link is-active" data-nav-view="stage">演奏台</button>
-        <button type="button" class="nav-link" data-nav-view="overview">今日概览</button>
-        <button type="button" class="nav-link" data-nav-view="quiz">识谱特训</button>
-        <button type="button" class="nav-link" data-nav-view="memory">练琴手账</button>
-        <button type="button" class="nav-link" data-nav-view="library">乐谱与同步</button>
-        <button type="button" class="nav-link" data-nav-view="roulette">🎲 点歌台</button>
-      </nav>
-
       <div class="topbar__right">
         <span class="midi-status" id="midi-status-text">正在探测 MIDI...</span>
-        <button type="button" class="btn btn-subtle btn-sm btn-icon-refresh" id="hard-refresh-btn" title="一键刷新最新版本（保留已缓存施坦威音源）">🔄</button>
-        <button type="button" class="btn btn-subtle btn-sm" id="open-mobile-sync-btn">同步</button>
         <button type="button" class="btn btn-subtle btn-sm" id="open-settings-btn">设置</button>
       </div>
     </div>
@@ -53,11 +42,6 @@
 
   <main class="workspace-main">
     <div id="view-stage" data-view-panel="stage"></div>
-    <div id="view-overview" data-view-panel="overview" hidden></div>
-    <div id="view-quiz" data-view-panel="quiz" hidden></div>
-    <div id="view-memory" data-view-panel="memory" hidden></div>
-    <div id="view-library" data-view-panel="library" hidden></div>
-    <div id="view-roulette" data-view-panel="roulette" hidden></div>
   </main>
 
   <section class="piano-dock" id="piano-dock" aria-label="88 键等比例施坦威钢琴">
@@ -137,89 +121,23 @@
     </div>
   </section>
 
-  <!-- 全局设置弹窗 -->
-  <dialog class="studio-dialog" id="settings-dialog">
+  <dialog class="studio-dialog" id="settings-dialog" aria-labelledby="settings-title">
     <form method="dialog" id="settings-form" class="dialog-form">
       <div class="dialog-head">
-        <h3>工作室与同步设置</h3>
-        <button type="button" class="icon-close" data-close-dialog aria-label="关闭">×</button>
+        <h3 id="settings-title">关于 Jellyfish Studio</h3>
+        <button type="submit" class="icon-close" data-close-dialog aria-label="关闭">×</button>
       </div>
-
-      <div class="form-grid">
-        <label class="form-field form-field--full">
-          <span>Google Drive 本机同步文件夹路径（同步后 iPad 端自动收到）</span>
-          <div class="input-with-btn">
-            <input name="gdrive_sync_dir" class="field-input" placeholder="例如：G:\我的云端硬盘\FP30X-Piano-Scores" />
-            <button type="button" class="btn btn-subtle" id="settings-test-gdrive">测试写入</button>
-          </div>
-        </label>
-        <div class="form-field form-field--full" id="settings-gdrive-candidates"></div>
-
-        <label class="form-field">
-          <span>防手生复习提醒天数</span>
-          <input name="review_remind_days" type="number" min="1" max="90" class="field-input" value="10" />
-        </label>
-
-        <label class="form-field">
-          <span>PDF 免抬手翻页触发琴键</span>
-          <select name="page_turn_midi_note" class="field-input">
-            <option value="21">A0（FP-30X 最低音，推荐）</option>
-            <option value="108">C8（FP-30X 最高音）</option>
-          </select>
-        </label>
-
-        <label class="toggle-inline form-field--full">
-          <input type="checkbox" name="page_turn_pedal_double_tap" checked />
-          <span>阅读 PDF 时，快速双击延音踏板（CC64）自动翻下一页</span>
-        </label>
-      </div>
-
       <div class="dialog-note">
-        <strong>施坦威真实采样音源：</strong>当前已内置 University of Iowa 施坦威（Steinway）88 键实录采样包（位于 <code>web/assets/samples/</code>），在底部音色栏默认启用，iPad/手机加载一次后可永久离线发声。
-      </div>
-
-      <div class="dialog-actions">
-        <button type="button" class="btn btn-subtle" data-close-dialog>取消</button>
-        <button type="submit" class="btn btn-primary">保存设置</button>
+        <p>Steinway B 采样来自 University of Iowa Musical Instrument Samples（Iowa MIS）。</p>
+        <p>示范 MIDI 来自 ASAP Dataset（CC BY-NC-SA 4.0）。本站非商业使用。</p>
+        <p>PDF 阅读由 PDF.js 提供（Apache-2.0）。</p>
       </div>
     </form>
-  </dialog>
-
-  <!-- Android 手机端扫码安装与双向同步弹窗 -->
-  <dialog class="studio-dialog" id="mobile-sync-dialog">
-    <div class="dialog-form">
-      <div class="dialog-head">
-        <h3>Android 手机端同步与安装</h3>
-        <button type="button" class="icon-close" data-close-dialog aria-label="关闭">×</button>
-      </div>
-      <p class="section-sub">Android 手机在同 Wi-Fi 下扫码打开，点击 Chrome 菜单「添加到主屏幕」即可离线刷识谱、记手账，回家一点即可无冲突合并。</p>
-
-      <div class="qr-stage">
-        <div id="mobile-qr-box" class="qr-box"></div>
-        <div class="qr-info">
-          <div class="qr-url-label">Android 离线移动版（PWA）</div>
-          <a id="mobile-qr-link" class="qr-url" target="_blank" rel="noopener"></a>
-          <div class="muted-note">支持单手音名速答、大尺寸触控琴键与 Android USB-OTG / 蓝牙 MIDI。</div>
-        </div>
-      </div>
-
-      <div class="dialog-note">
-        <strong>Google Drive 快照双向同步：</strong>点击下方按钮，电脑会先自动合并 Google Drive 目录中手机上传的 <code>fp30x-sync.json</code>，再回写最新进度供手机出门使用。
-      </div>
-
-      <div class="dialog-actions">
-        <button type="button" class="btn btn-subtle" id="desktop-import-snap-btn">导入手机快照 JSON</button>
-        <input type="file" id="desktop-import-snap-file" accept=".json,application/json" hidden />
-        <a class="btn btn-subtle" id="desktop-export-snap-link" href="api/sync/export" download="fp30x-sync.json">导出快照</a>
-        <button type="button" class="btn btn-primary" id="desktop-gdrive-snap-btn">同步 Drive 快照</button>
-      </div>
-    </div>
   </dialog>
 
   <div class="toast-host" id="toast-host" aria-live="polite"></div>
 
   <script src="vendor/pdfjs/pdf.min.js"></script>
-  <script src="vendor/qrcode.min.js"></script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

@@ -278,10 +278,8 @@ export class PianoKeyboardView {
 
       const noteName = midiToNoteName(m);
       key.setAttribute("aria-label", noteName);
-      if (m === 21) {
-        key.dataset.special = "page-turn";
-        key.title = "A0";
-      } else if (m === 60) {
+      key.dataset.active = "0";
+      if (m === 60) {
         key.classList.add("piano-key--middle-c");
       }
 
@@ -307,6 +305,7 @@ export class PianoKeyboardView {
       const key = document.createElement("button");
       key.type = "button";
       key.className = "piano-key piano-key--black";
+      key.dataset.active = "0";
       key.dataset.midi = String(m);
       const offsetRatio = BLACK_KEY_OFFSETS[pc] || 0;
       const seamCenter = (prevColIdx + 1) * whitePct;
@@ -718,6 +717,7 @@ export class PianoKeyboardView {
             ? "rgba(255, 205, 96, 0.95)"
             : "rgba(255, 250, 238, 0.88)";
 
+      el.dataset.active = "1";
       el.classList.add("is-active");
       el.style.setProperty("--vel", v.toFixed(2));
       el.style.setProperty("--vel-y", `${yPct}%`);
@@ -728,6 +728,7 @@ export class PianoKeyboardView {
     this.midi.on("noteoff", ({ midi }) => {
       const el = this.keyEls.get(midi);
       if (!el) return;
+      el.dataset.active = "0";
       el.classList.remove("is-active");
     });
 
@@ -749,17 +750,6 @@ export class PianoKeyboardView {
         hint.textContent = map.get(midi) || "";
       }
     }
-  }
-
-  flashFeedback(midi, state) {
-    const el = this.keyEls.get(midi);
-    if (!el) return;
-    const cls = state === "correct" ? "is-correct" : state === "wrong" ? "is-wrong" : "is-target";
-    el.classList.remove("is-correct", "is-wrong", "is-target");
-    el.classList.add(cls);
-    window.setTimeout(() => {
-      el.classList.remove(cls);
-    }, state === "target" ? 1300 : 420);
   }
 
   centerOnMidi(midi, smooth = true) {

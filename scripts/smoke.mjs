@@ -1,0 +1,311 @@
+import assert from "node:assert/strict";
+import { readFile, mkdir } from "node:fs/promises";
+import { createServer } from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { chromium, firefox, webkit, devices } from "playwright";
+
+const { values: options } = parseArgs({
+  options: {
+    browser: { type: "string", default: "chromium" },
+    device: { type: "string" },
+    url: { type: "string" },
+    screens: { type: "string" },
+  },
+});
+const browsers = { chromium, firefox, webkit };
+assert(Object.hasOwn(browsers, options.browser), "使用 --browser chromium|firefox|webkit");
+assert(!options.device || options.device === "iphone", "使用 --device iphone");
+const browserType = options.device ? webkit : browsers[options.browser];
+const launchOptions = { timeout: 15000 };
+const webRoot = fileURLToPath(new URL("../web", import.meta.url));
+const demoFile = path.join(webRoot, "assets/demos/ravel_pavane.mid");
+const mimeTypes = {
+  ".css": "text/css",
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json",
+  ".mid": "audio/midi",
+  ".mp3": "audio/mpeg",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".webmanifest": "application/manifest+json",
+};
+let staticReadError;
+
+async function serve(request, response) {
+  const { pathname } = new URL(request.url, "http://localhost");
+  const file = path.resolve(webRoot, "." + decodeURIComponent(pathname === "/" ? "/index.html" : pathname));
+  if (!file.startsWith(webRoot + path.sep)) {
+    response.writeHead(403).end();
+    return;
+  }
+  try {
+    const body = await readFile(file);
+    response.writeHead(200, { "Content-Type": mimeTypes[path.extname(file)] ?? "application/octet-stream" });
+    response.end(body);
+  } catch (error) {
+    staticReadError ??= error;
+    const status = error.code === "ENOENT" ? 404 : 500;
+    response.writeHead(status).end(status === 404 ? "Not found" : "File read failed");
+  }
+}
+
+const results = [];
+async function check(id, run) {
+  try {
+    await run();
+    results.push({ id, result: "PASS", details: "" });
+  } catch (error) {
+    results.push({ id, result: "FAIL", details: error.message });
+  }
+}
+
+async function makePdf(browser) {
+  const pdfBrowser = browserType === chromium ? browser : await chromium.launch(launchOptions);
+  try {
+    const fixture = await pdfBrowser.newPage();
+    try {
+      await fixture.setContent('<h1>Page 1</h1><h1 style="break-before: page">Page 2</h1>');
+      return await fixture.pdf();
+    } finally {
+      await fixture.close();
+    }
+  } finally {
+    if (pdfBrowser !== browser) await pdfBrowser.close();
+  }
+}
+
+const desktop = { width: 1280, height: 800 };
+const portrait = { width: 390, height: 844 };
+const landscape = { width: 915, height: 412 };
+let server;
+let browser;
+try {
+  let url = options.url;
+  if (!url) {
+    server = createServer(serve);
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    url = `http://127.0.0.1:${server.address().port}/`;
+  }
+  browser = await browserType.launch(launchOptions);
+  const page = await browser.newPage(options.device ? devices["iPhone 13"] : { viewport: desktop });
+  const hasWebAudio = await page.evaluate(() =>
+    Boolean(window.AudioContext || window.webkitAudioContext) && Boolean(window.AudioScheduledSourceNode)
+  );
+  assert(hasWebAudio, `${browserType.name()} 当前环境缺少 AudioContext 或 AudioScheduledSourceNode`);
+  const problems = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") problems.push(message.text());
+  });
+  page.on("pageerror", (error) => problems.push(error.message));
+  page.on("response", (response) => {
+    if (response.status() >= 400) problems.push(`${response.status()} ${response.url()}`);
+  });
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.includes("/api/")) problems.push(request.url());
+  });
+  await page.addInitScript(() => {
+    window.audioStarts = 0;
+    const start = AudioScheduledSourceNode.prototype.start;
+    AudioScheduledSourceNode.prototype.start = function (...args) {
+      const result = start.apply(this, args);
+      window.audioStarts += 1;
+      return result;
+    };
+  });
+  page.setDefaultTimeout(8000);
+  await page.goto(url);
+
+  const click = (selector) => page.locator(selector).click();
+  const countStarts = () => page.evaluate(() => window.audioStarts);
+  const expectSound = (before) => page.waitForFunction((n) => window.audioStarts > n, before, { timeout: 8000 });
+  const key = (midi) => page.locator(`.piano-key[data-midi="${midi}"]`);
+  const active = (midi, value) => key(midi).and(page.locator(`[data-active="${value}"]`)).waitFor({ state: "attached" });
+
+  async function pointer(target, type, x = 0.5, y = 0.8) {
+    const box = await target.boundingBox();
+    assert(box, "指针目标不可见");
+    await target.dispatchEvent(type, {
+      pointerType: "touch",
+      pointerId: 11,
+      isPrimary: true,
+      bubbles: true,
+      cancelable: true,
+      clientX: box.x + box.width * x,
+      clientY: box.y + box.height * y,
+    });
+  }
+
+  async function checkKeyboard(mode) {
+    await click(`[data-dock-kb-mode="${mode}"]`);
+    await key(60).scrollIntoViewIfNeeded();
+    assert.equal(await page.locator(".piano-key").count(), 88);
+    const before = await countStarts();
+    await pointer(key(60), "pointerdown");
+    await expectSound(before);
+    await active(60, "1");
+    await pointer(key(60), "pointerup");
+    await active(60, "0");
+  }
+
+  async function checkPedal(pedal, lock) {
+    const readout = page.locator("#dock-pedal-readout");
+    const down = readout.and(page.locator(".is-pedal-down"));
+    await pointer(page.locator(pedal), "pointerdown");
+    await down.waitFor({ state: "attached" });
+    await pointer(page.locator(pedal), "pointerup");
+    await down.waitFor({ state: "detached" });
+    await click(lock);
+    await page.locator(`${lock}.is-active`).waitFor();
+    await down.waitFor({ state: "attached" });
+    await click(lock);
+    await down.waitFor({ state: "detached" });
+  }
+
+  await check("S1.single", () => checkKeyboard("zoom"));
+  await check("S1.dual", () => checkKeyboard("dual88"));
+  await check("S1.splitGlissVelocity", async () => {
+    await pointer(key(60), "pointerdown", 0.95);
+    await active(60, "1");
+    await active(62, "1");
+    await pointer(key(64), "pointermove");
+    await active(60, "0");
+    await active(62, "0");
+    await active(64, "1");
+    await pointer(key(64), "pointerup");
+    await active(64, "0");
+    const readVelocity = async (y) => {
+      await pointer(key(60), "pointerdown", 0.5, y);
+      await active(60, "1");
+      const readout = await page.locator("#dock-note-readout").textContent();
+      await pointer(key(60), "pointerup");
+      await active(60, "0");
+      return Number(readout.match(/\d+$/)[0]);
+    };
+    assert((await readVelocity(0.9)) > (await readVelocity(0.3)), "键尾力度应大于键顶力度");
+  });
+  await check("S2.inline", () => checkPedal(".dual-ped-btn", ".dual-ped-lock"));
+  await check("S2.floating", async () => {
+    await click('[data-dock-kb-mode="zoom"]');
+    await checkPedal("#stage-sustain-btn", "#stage-sustain-lock");
+  });
+  await check("S3.demo", async () => {
+    const before = await countStarts();
+    await click("#stage-jukebox-btn");
+    await page.locator("[data-demo-key]").first().click();
+    await expectSound(before);
+    await click("#dock-stop-demo");
+    await page.locator("#dock-stop-demo").waitFor({ state: "hidden" });
+  });
+  await check("S4.localMidi", async () => {
+    const before = await countStarts();
+    await click("#stage-jukebox-btn");
+    await page.locator("#stage-midi-file-input").setInputFiles(demoFile);
+    await expectSound(before);
+    await click("#dock-stop-demo");
+    await page.locator("#dock-stop-demo").waitFor({ state: "hidden" });
+  });
+  await check("S5.localPdf", async () => {
+    const buffer = await makePdf(browser);
+    await click("#stage-score-toggle");
+    try {
+      await page.locator("#stage-score-file-input").setInputFiles({
+        name: "Local <b>score.pdf",
+        mimeType: "application/pdf",
+        buffer,
+      });
+      const showPage = (pattern) => page.locator("#stage-pdf-page-readout").filter({ hasText: pattern }).waitFor();
+      await click('[data-spread="1"]');
+      await showPage(/^P\.1\s*\/\s*2$/);
+      assert.equal(await page.locator("#stage-score-select option:checked").textContent(), "Local <b>score");
+      await page.locator("#stage-page-slot-2").waitFor({ state: "hidden" });
+      await click("#stage-pdf-next");
+      await showPage(/^P\.2\s*\/\s*2$/);
+      await click("#stage-pdf-prev");
+      await showPage(/^P\.1\s*\/\s*2$/);
+      await click('[data-spread="2"]');
+      await showPage(/^P\.1–2\s*\/\s*2$/);
+      await page.locator("#stage-page-slot-2").waitFor();
+      await click("#stage-pdf-zoom-in");
+      await page.locator("#stage-score-canvas-pair.is-zoomed").waitFor();
+      await click("#stage-pdf-zoom-reset");
+      await page.locator("#stage-score-canvas-pair:not(.is-zoomed)").waitFor();
+    } finally {
+      await click("#stage-score-close");
+    }
+  });
+  await check("S6.staffReplay", async () => {
+    await page.locator("#stage-staff-mount svg").first().waitFor();
+    const before = await countStarts();
+    await click("#stage-replay-btn");
+    await expectSound(before);
+    await page.locator("#stage-replay-btn:not(.is-active)").waitFor();
+  });
+  await check("S6.exportMidi", async () => {
+    const [download] = await Promise.all([page.waitForEvent("download"), click("#stage-export-midi")]);
+    assert.match(download.suggestedFilename(), /\.mid$/);
+    assert.equal(await download.failure(), null);
+  });
+  await check("S6.exportPdf", async () => {
+    const [download] = await Promise.all([page.waitForEvent("download"), click("#stage-export-pdf")]);
+    assert.match(download.suggestedFilename(), /\.pdf$/);
+    assert.equal(await download.failure(), null);
+  });
+  await check("S7.tuningSpace", async () => {
+    for (const text of ["442 Hz", "440 Hz"]) {
+      await click("#stage-tuning-btn");
+      assert.equal(await page.locator("#stage-tuning-btn").textContent(), text);
+    }
+    for (const text of ["Hall", "Dry", "Salon"]) {
+      await click("#stage-space-btn");
+      assert.equal(await page.locator("#stage-space-btn").textContent(), text);
+    }
+  });
+
+  async function checkLayout(viewport, screenshot) {
+    await page.setViewportSize(viewport);
+    await key(60).scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    for (const selector of [".stage-canvas", "#piano-dock"]) {
+      const box = await page.locator(selector).boundingBox();
+      assert(box && box.height > 0 && box.width > 0, `${selector} 尺寸为零`);
+      assert(box.x >= -1 && box.y >= -1 && box.x + box.width <= viewport.width + 1 &&
+        box.y + box.height <= viewport.height + 1, `${selector} 超出视口：${JSON.stringify(box)}`);
+    }
+    assert(await key(60).evaluate((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), "C4 琴键中心被遮挡");
+    if (options.screens && screenshot) {
+      await mkdir(options.screens, { recursive: true });
+      await page.screenshot({ path: path.join(options.screens, screenshot) });
+    }
+  }
+
+  await check("S8.desktop", () => checkLayout(desktop, "1280x800.png"));
+  await check("S8.portrait", () => checkLayout(portrait));
+  await check("S8.landscape", () => checkLayout(landscape, "915x412.png"));
+  await check("S9.consoleNetwork", async () => {
+    await page.waitForLoadState("networkidle", { timeout: 8000 });
+    const details = problems.slice(0, 10);
+    if (problems.length > details.length) details.push(`另有 ${problems.length - details.length} 条错误`);
+    if (staticReadError) details.push(staticReadError.message);
+    assert(problems.length === 0, details.join("\n"));
+  });
+} catch (error) {
+  results.push({ id: "setup", result: "FAIL", details: error.message });
+} finally {
+  await browser?.close();
+  if (server?.listening) await new Promise((resolve) => server.close(resolve));
+}
+
+console.table(results.map(({ id, result }) => ({ id, result })));
+for (const { id, result, details } of results) {
+  if (result === "FAIL") console.error(`${id}: ${details}`);
+}
+if (results.some(({ result }) => result === "FAIL")) process.exitCode = 1;

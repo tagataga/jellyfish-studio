@@ -667,37 +667,4 @@ export class PianoAudioEngine {
     }
     this.activeVoices.delete(midi);
   }
-
-  playFeedback(type) {
-    if (this.muted) return;
-    const ctx = this.ensureContext();
-    const now = ctx.currentTime;
-    const g = ctx.createGain();
-    g.connect(this.masterGain);
-
-    if (type === "correct") {
-      // 清脆轻柔的五度微闪烁，不抢钢琴主体音色
-      const osc = ctx.createOscillator();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(1046.5, now);
-      osc.frequency.setValueAtTime(1318.5, now + 0.055);
-      g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(0.08, now + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0005, now + 0.22);
-      osc.connect(g);
-      osc.start(now);
-      osc.stop(now + 0.24);
-    } else if (type === "wrong") {
-      const osc = ctx.createOscillator();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(196, now);
-      osc.frequency.exponentialRampToValueAtTime(155, now + 0.16);
-      g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(0.09, now + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0005, now + 0.19);
-      osc.connect(g);
-      osc.start(now);
-      osc.stop(now + 0.21);
-    }
-  }
 }

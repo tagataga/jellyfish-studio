@@ -1,5 +1,5 @@
 /**
- * Web MIDI API（Roland FP-30X 零驱动直连）+ 电脑键盘双排映射 + 虚拟 MIDI 真人示范引擎
+ * Web MIDI API+ 电脑键盘双排映射 + 虚拟 MIDI 真人示范引擎
  */
 
 import { DEMO_PERFORMANCES, parseMidiArrayBuffer } from "./demo-repertoire.js";
@@ -91,7 +91,7 @@ export class MidiBridge {
 
   async initWebMidi() {
     if (!navigator.requestMIDIAccess) {
-      this._emitStatus("当前浏览器不支持 Web MIDI，已自动启用无琴模拟模式");
+      this._emitStatus("当前浏览器不支持 Web MIDI");
       return false;
     }
     try {
@@ -100,7 +100,7 @@ export class MidiBridge {
       this.midiAccess.onstatechange = () => this._refreshMidiInputs();
       return true;
     } catch {
-      this._emitStatus("未授予 MIDI 权限，当前为无琴模拟模式");
+      this._emitStatus("未授予 MIDI 权限");
       return false;
     }
   }
@@ -116,9 +116,9 @@ export class MidiBridge {
     }
     this.connectedDevices = names;
     if (names.length > 0) {
-      this._emitStatus(`已直连电钢：${names[0]}`);
+      this._emitStatus(`MIDI 设备：${names[0]}`);
     } else {
-      this._emitStatus("未检测到真琴，已开启无琴模拟模式");
+      this._emitStatus("MIDI 未连接");
     }
   }
 
@@ -167,8 +167,8 @@ export class MidiBridge {
     this.octaveOffset = Math.max(-2, Math.min(2, Number(offset) || 0));
     this._emitStatus(
       this.connectedDevices.length > 0
-        ? `已直连电钢：${this.connectedDevices[0]}`
-        : `无琴模拟模式（键盘基准 C${3 + this.octaveOffset} / C${4 + this.octaveOffset}）`
+        ? `MIDI 设备：${this.connectedDevices[0]}`
+        : `MIDI 未连接（键盘基准 C${3 + this.octaveOffset} / C${4 + this.octaveOffset}）`
     );
   }
 

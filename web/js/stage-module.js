@@ -5,16 +5,13 @@
  *   * 花体 Ped. 延音踏板 + 锁图标
  *   * 实时 pp / mf / ff 三层施坦威力度层指示灯
  *   * A4 440 / 442 Hz · Dry / Salon / Hall · gliss. · 五线谱图标 · 双页谱架图标 · 全屏图标
- * - 上半屏一键切换：一笔画呼吸水母 + 实时发光大谱表 <-> 双页并排 PDF 乐谱架（支持谱库直选 + 本地/iPad 现场选 PDF + 点击/踏板翻页）
+ * - 上半屏可切换实时大谱表与双页 PDF 乐谱架，支持打开本地 PDF。
  */
 
 import { midiToNoteName } from "./audio-engine.js";
 import { renderStaffSvg } from "./staff-svg.js";
 import { exportMidiFile, exportScorePdfFile } from "./export-utils.js";
 import { DEMO_PERFORMANCES, parseMidiArrayBuffer } from "./demo-repertoire.js";
-
-const BASE_PATH = window.location.pathname.startsWith("/piano") ? "/piano" : "";
-const withBase = (p) => `${BASE_PATH}${p.startsWith("/") ? p : "/" + p}`;
 
 const PC_NAMES_FLAT = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"];
 const PC_STAFF_SPEC = [
@@ -157,17 +154,13 @@ export const ICON_ZOOM_1TO1 = `
 `;
 
 export class StageModule {
-  constructor({ rootEl, midiBridge, audioEngine, keyboardView, notify, onScoresUpdated }) {
+  constructor({ rootEl, midiBridge, audioEngine, keyboardView, notify }) {
     this.root = rootEl;
     this.midi = midiBridge;
     this.audio = audioEngine;
     this.keyboard = keyboardView;
     this.notify = notify;
-    this.onScoresUpdated = onScoresUpdated || null;
-
-    this.scores = [];
-    this.mountedScores = [];
-    this.localSessionScores = []; // 离线/现场从 iPad 文件或 forScore 打开的本地 PDF 清单
+    this.localSessionScores = [];
     this.heldMidis = new Set();
     this.sustainedMidis = new Set();
     this.sustainLocked = false;
@@ -191,7 +184,6 @@ export class StageModule {
     this._scoreBarCollapsed = false;
     this.gestureLockEnabled = true;
     this._localObjectUrl = null;
-    this._lastPedalTapAt = 0;
 
     // 实时演奏记录流（支持大谱表滚动显示 + 施坦威原样回放 + MIDI / PDF 导出）
     this.rawMidiLog = [];      // { t, type, midi?, velocity?, down? }
@@ -204,7 +196,7 @@ export class StageModule {
     this._dynTimer = null;
 
     if (window.pdfjsLib && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = withBase("/vendor/pdfjs/pdf.worker.min.js");
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdfjs/pdf.worker.min.js", import.meta.url).href;
     }
 
     this.render();
@@ -213,50 +205,25 @@ export class StageModule {
     this.syncKeyboardModeUi(this.keyboard.viewMode);
   }
 
-  setScores(scores, mountedScores = null) {
-    if (Array.isArray(scores)) this.scores = scores;
-    if (Array.isArray(mountedScores)) this.mountedScores = mountedScores;
-    this._rebuildScoreSelect();
-  }
-
   _rebuildScoreSelect() {
-    const sel = this.root.querySelector("#stage-score-select");
-    if (!sel) return;
-    const prev = sel.value;
-    const total = this.scores.length + this.mountedScores.length + this.localSessionScores.length;
-    const parts = [`<option value="">— 乐谱 (${total}) —</option>`];
+    const select = this.root.querySelector("#stage-score-select");
+    const previous = select.value;
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = `— 乐谱 (${this.localSessionScores.length}) —`;
+    select.replaceChildren(placeholder);
 
-    if (this.scores.length > 0) {
-      parts.push(
-        `<optgroup label="Jellyfish 曲库 / forScore 导入">` +
-          this.scores
-            .map((s) => `<option value="db:${s.id}">${s.title}${s.composer ? " · " + s.composer : ""}</option>`)
-            .join("") +
-          `</optgroup>`
-      );
-    }
-    if (this.mountedScores.length > 0) {
-      parts.push(
-        `<optgroup label="本机挂载目录">` +
-          this.mountedScores
-            .map((m) => `<option value="mount:${m.token}">${m.title}${m.composer ? " · " + m.composer : ""}</option>`)
-            .join("") +
-          `</optgroup>`
-      );
-    }
     if (this.localSessionScores.length > 0) {
-      parts.push(
-        `<optgroup label="当前本地打开（离线可用）">` +
-          this.localSessionScores
-            .map((l) => `<option value="local:${l.id}">${l.title}</option>`)
-            .join("") +
-          `</optgroup>`
-      );
-    }
-
-    sel.innerHTML = parts.join("");
-    if (prev && sel.querySelector(`option[value="${prev}"]`)) {
-      sel.value = prev;
+      const group = document.createElement("optgroup");
+      group.label = "本地打开";
+      for (const score of this.localSessionScores) {
+        const option = document.createElement("option");
+        option.value = score.id;
+        option.textContent = score.title;
+        group.append(option);
+      }
+      select.append(group);
+      select.value = previous;
     }
   }
 
@@ -391,7 +358,7 @@ export class StageModule {
         <div class="stage-score-stand" id="stage-score-stand" hidden>
           <div class="score-stand-pages" id="stage-score-pages">
             <div class="score-empty-hint" id="stage-score-empty">
-              <p>选择下方谱库 / 硬盘挂载乐谱，或点 <strong>+ PDF</strong> 从 iPad <strong>forScore</strong> 批量导入</p>
+              <p>点 <strong>+ PDF</strong> 打开本地乐谱</p>
               <p class="muted-note">严格原比例自由缩放 · 左右滑动或点击两侧空白翻 2 页 · 下方 ‹ › 微调翻 1 页</p>
             </div>
             <div class="score-canvas-pair" id="stage-score-canvas-pair" hidden>
@@ -411,8 +378,7 @@ export class StageModule {
           <div class="score-stand-bar" id="stage-score-bar">
             <div class="score-stand-left">
               <select id="stage-score-select" class="field-input field-input--xs score-select"></select>
-              <button type="button" class="jf-chip" id="stage-score-local-btn" title="从 iPad 文件 / forScore 批量选 PDF（离线可看，在线自动入库）">+ PDF</button>
-              <button type="button" class="jf-chip" id="stage-imslp-open-btn" title="IMSLP 搜谱直达">IMSLP</button>
+              <button type="button" class="jf-chip" id="stage-score-local-btn" title="打开本地 PDF 乐谱">+ PDF</button>
               <input type="file" id="stage-score-file-input" accept="application/pdf,.pdf" multiple hidden />
             </div>
 
@@ -442,29 +408,13 @@ export class StageModule {
             </div>
           </div>
 
-          <!-- IMSLP 极速搜谱浮窗 -->
-          <dialog class="studio-dialog imslp-dialog" id="stage-imslp-dialog">
-            <div class="dialog-form">
-              <div class="dialog-head">
-                <h3>IMSLP 公版乐谱检索</h3>
-                <button type="button" class="icon-close" id="stage-imslp-close" aria-label="关闭">×</button>
-              </div>
-              <form id="stage-imslp-form" class="imslp-search-row">
-                <input type="search" id="stage-imslp-input" class="field-input" placeholder="输入中/英/日文，如 拉威尔 水之嬉戏 / Chopin Ballade" />
-                <button type="submit" class="btn btn-primary btn-sm">搜索</button>
-              </form>
-              <div class="imslp-results" id="stage-imslp-results">
-                <p class="muted-note">从 IMSLP 下载 PDF 后，点上方 <strong>+ PDF</strong> 即可当场双页看谱并自动同步入库。</p>
-              </div>
-            </div>
-          </dialog>
         </div>
 
         <!-- 音乐会级试听曲库 & 本地 MIDI 自动演奏浮窗 -->
         <dialog class="studio-dialog jukebox-dialog" id="stage-jukebox-dialog">
           <div class="dialog-form">
             <div class="dialog-head">
-              <h3>♫ 施坦威试听曲库（离线可用）</h3>
+              <h3>♫ 施坦威试听曲库</h3>
               <div class="jukebox-head-actions">
                 <button type="button" class="btn btn-subtle btn-xs" id="stage-midi-load-btn" title="打开本地任意 .mid 标准 MIDI 文件自动演奏">+ MIDI</button>
                 <input type="file" id="stage-midi-file-input" accept=".mid,.midi,audio/midi" hidden />
@@ -520,6 +470,7 @@ export class StageModule {
       </div>
     `;
 
+    this._rebuildScoreSelect();
     this._renderLiveStaff([]);
     this.root.querySelectorAll("[data-spread]").forEach((x) =>
       x.classList.toggle("is-active", Number(x.dataset.spread) === this.scoreSpread)
@@ -608,26 +559,12 @@ export class StageModule {
     scoreToggle.addEventListener("click", () => this._setScoreMode(!this.scoreMode));
     this.root.querySelector("#stage-score-close").addEventListener("click", () => this._setScoreMode(false));
 
-    // 选择谱库 / 电脑硬盘挂载 / 离线本地 PDF
     const scoreSel = this.root.querySelector("#stage-score-select");
     scoreSel.addEventListener("change", () => {
-      const val = String(scoreSel.value || "");
-      if (val.startsWith("db:")) {
-        const id = Number(val.slice(3));
-        const found = this.scores.find((s) => s.id === id);
-        if (found) this._openPdfSource(withBase(`/api/scores/${found.id}/file`), found.title);
-      } else if (val.startsWith("mount:")) {
-        const token = val.slice(6);
-        const found = this.mountedScores.find((m) => m.token === token);
-        if (found) this._openPdfSource(withBase(`/api/mounted-scores/${found.token}/file`), found.title);
-      } else if (val.startsWith("local:")) {
-        const lid = val.slice(6);
-        const found = this.localSessionScores.find((l) => l.id === lid);
-        if (found) this._openPdfSource(found.blobUrl, found.title);
-      }
+      const score = this.localSessionScores.find((item) => item.id === scoreSel.value);
+      if (score) this._openPdfSource(score.blobUrl, score.title);
     });
 
-    // 从 iPad 文件 / forScore 批量多选 PDF（立刻本地秒开，在线时静默同步入库）
     const localBtn = this.root.querySelector("#stage-score-local-btn");
     const fileInput = this.root.querySelector("#stage-score-file-input");
     localBtn.addEventListener("click", () => fileInput.click());
@@ -638,72 +575,19 @@ export class StageModule {
       fileInput.value = "";
       if (files.length === 0) return;
 
-      // 第一本立刻通过本地 Blob 秒开（离线模式也能 100% 流畅看 forScore 乐谱！）
       const addedLocal = [];
       for (const f of files) {
         const blobUrl = URL.createObjectURL(f);
         const lid = `loc-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
         const cleanTitle = f.name.replace(/\.pdf$/i, "").replace(/^IMSLP\d+[-_]?(?:PMLP\d+[-_]?)?/i, "").replace(/[_=]+/g, " ").trim();
-        const item = { id: lid, title: cleanTitle || f.name, blobUrl, file: f };
+        const item = { id: lid, title: cleanTitle || f.name, blobUrl };
         this.localSessionScores.unshift(item);
         addedLocal.push(item);
       }
       this._rebuildScoreSelect();
       const firstLocal = addedLocal[0];
-      if (scoreSel) scoreSel.value = `local:${firstLocal.id}`;
+      scoreSel.value = firstLocal.id;
       await this._openPdfSource(firstLocal.blobUrl, firstLocal.title);
-
-      // 若在线，静默将选中的 PDF 批量同步进家里电脑的 Jellyfish 曲库（保留多端同步）
-      if (navigator.onLine) {
-        this._syncLocalFilesToServer(files);
-      } else {
-        this.notify?.(`离线模式：已载入 ${files.length} 本本地 PDF`);
-      }
-    });
-
-    // IMSLP 极速搜谱浮窗
-    const imslpDlg = this.root.querySelector("#stage-imslp-dialog");
-    const imslpInput = this.root.querySelector("#stage-imslp-input");
-    const imslpResults = this.root.querySelector("#stage-imslp-results");
-    this.root.querySelector("#stage-imslp-open-btn").addEventListener("click", () => {
-      imslpDlg.showModal();
-      window.setTimeout(() => imslpInput.focus(), 60);
-    });
-    this.root.querySelector("#stage-imslp-close").addEventListener("click", () => imslpDlg.close());
-    this.root.querySelector("#stage-imslp-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const q = imslpInput.value.trim();
-      if (!q) return;
-      imslpResults.innerHTML = `<p class="muted-note">正在检索 IMSLP 公版目录...</p>`;
-      try {
-        const res = await fetch(withBase(`/api/imslp/search?q=${encodeURIComponent(q)}`), { credentials: "include" });
-        const data = await res.json();
-        const items = data.items || [];
-        const fallbackUrl = data.search_url || `https://imslp.org/index.php?title=Special:Search&search=${encodeURIComponent(q)}`;
-        if (items.length === 0) {
-          imslpResults.innerHTML = `
-            <p class="muted-note">未在快捷目录中直接命中「${q}」。</p>
-            <a class="btn btn-primary btn-sm" href="${fallbackUrl}" target="_blank" rel="noopener">前往 IMSLP 官方搜索页 ↗</a>
-          `;
-          return;
-        }
-        imslpResults.innerHTML =
-          `<div class="imslp-list">` +
-          items
-            .map(
-              (it) =>
-                `<a class="imslp-item" href="${it.url}" target="_blank" rel="noopener"><span>${it.title}</span><span class="imslp-arrow">IMSLP ↗</span></a>`
-            )
-            .join("") +
-          `</div>` +
-          `<div class="imslp-foot"><a class="link-btn" href="${fallbackUrl}" target="_blank" rel="noopener">查看更多 IMSLP 检索结果 ↗</a></div>`;
-      } catch {
-        const directUrl = `https://imslp.org/index.php?title=Special:Search&search=${encodeURIComponent(q)}`;
-        imslpResults.innerHTML = `
-          <p class="muted-note">当前未连上电脑服务，可直接跳转 IMSLP 官网检索：</p>
-          <a class="btn btn-primary btn-sm" href="${directUrl}" target="_blank" rel="noopener">打开 IMSLP 搜索「${q}」↗</a>
-        `;
-      }
     });
 
     // 单页/双页切换与翻页
@@ -1048,62 +932,8 @@ export class StageModule {
     // 切换后立即让键盘和 CSS 变量刷新高度，确保乐谱精确占满琴键上方 100% 空间
     window.setTimeout(() => {
       this.keyboard.applyLayout({ preserveCenter: true, save: false });
-      if (this.scoreMode) {
-        if (!this.pdfDoc) {
-          const sel = this.root.querySelector("#stage-score-select");
-          if (this.scores.length > 0) {
-            const first = this.scores[0];
-            if (sel) sel.value = `db:${first.id}`;
-            this._openPdfSource(withBase(`/api/scores/${first.id}/file`), first.title);
-          } else if (this.mountedScores.length > 0) {
-            const firstM = this.mountedScores[0];
-            if (sel) sel.value = `mount:${firstM.token}`;
-            this._openPdfSource(withBase(`/api/mounted-scores/${firstM.token}/file`), firstM.title);
-          }
-        } else {
-          this._schedulePdfRender(30);
-        }
-      }
+      if (this.scoreMode && this.pdfDoc) this._schedulePdfRender(30);
     }, 50);
-  }
-
-  async _syncLocalFilesToServer(files) {
-    let uploaded = 0;
-    let latestScores = null;
-    for (const f of files) {
-      if (f.size > 58 * 1024 * 1024) continue;
-      // 去重：若曲库已存在同名同大小文件则跳过重复上传
-      const exists = this.scores.some((s) => s.original_name === f.name && Number(s.file_size) === f.size);
-      if (exists) continue;
-      try {
-        const res = await fetch(withBase("/api/scores/upload"), {
-          method: "POST",
-          credentials: "include",
-          headers: {
-            "Content-Type": "application/pdf",
-            "X-Score-Filename": encodeURIComponent(f.name),
-            "X-Score-Category": "forscore",
-          },
-          body: f,
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.ok && Array.isArray(data.scores)) {
-            latestScores = data.scores;
-            uploaded += 1;
-          }
-        }
-      } catch {
-        // 离线或未连上家里的电脑时静默保留本地预览，不报错打扰演奏
-        break;
-      }
-    }
-    if (uploaded > 0 && latestScores) {
-      this.scores = latestScores;
-      this._rebuildScoreSelect();
-      this.onScoresUpdated?.(latestScores);
-      this.notify?.(`已将 ${uploaded} 本乐谱同步存入 Jellyfish 曲库`);
-    }
   }
 
   _schedulePdfRender(delayMs = 50) {
@@ -1119,7 +949,7 @@ export class StageModule {
       return;
     }
     try {
-      const loadingTask = window.pdfjsLib.getDocument({ url, withCredentials: true });
+      const loadingTask = window.pdfjsLib.getDocument({ url, isEvalSupported: false });
       this.pdfDoc = await loadingTask.promise;
       this.pdfTotal = this.pdfDoc.numPages;
       this.pdfPage = 1;
@@ -1147,11 +977,6 @@ export class StageModule {
       }
       this._renderPdfPages();
     }
-  }
-
-  _turnPage(delta) {
-    const step = this.scoreSpread === 2 ? 2 : 1;
-    this._turnPageBy(delta * step);
   }
 
   async _renderSingleCanvas(pageNum, canvas, baseFitW, baseFitH, gen) {
@@ -1358,10 +1183,6 @@ export class StageModule {
       this._pulseJellyfish(midi, velocity);
       this._flashDynamicLayer(this.audio.lastDynamicLayer || (velocity < 0.44 ? "pp" : velocity > 0.78 ? "ff" : "mf"));
       this._refreshHarmonyDisplay();
-
-      if (this.scoreMode && this.pdfDoc && source === "midi" && midi === 21) {
-        this._turnPage(1);
-      }
     });
 
     this.midi.on("noteoff", ({ midi, source }) => {
@@ -1382,13 +1203,6 @@ export class StageModule {
       const btn = this.root.querySelector("#stage-sustain-btn");
       btn?.classList.toggle("is-down", down || this.sustainLocked);
       this.keyboard.syncExternalSustain(down || this.sustainLocked, this.sustainLocked);
-      if (down && source === "midi" && this.scoreMode && this.pdfDoc) {
-        const now = performance.now();
-        if (now - this._lastPedalTapAt < 420) {
-          this._turnPage(1);
-        }
-        this._lastPedalTapAt = now;
-      }
       if (!down && !this.sustainLocked) {
         this.sustainedMidis.clear();
         this._refreshHarmonyDisplay();
