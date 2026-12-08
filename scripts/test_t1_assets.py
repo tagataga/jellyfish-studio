@@ -17,6 +17,41 @@ from build_sample_manifest import note_name
 
 
 class SampleTests(unittest.TestCase):
+    def test_c7_pp_keeps_the_attack_quieter_and_suppresses_noise(self):
+        executable = samples.ffmpeg_executable()
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            master = root / "C7.aiff"
+            # Model a short C7 strike with a lower-frequency attack transient
+            # and a faint, persistent high-frequency noise floor.
+            steinway.run_ffmpeg(
+                executable, "-f", "lavfi", "-i",
+                r"aevalsrc=0.012*sin(2*PI*2093*t)*exp(-7*max(t-0.3\,0))*gte(t\,0.3)"
+                r"+0.01*sin(2*PI*1050*t)*exp(-45*max(t-0.3\,0))*gte(t\,0.3)"
+                "+0.00008*sin(2*PI*9000*t):d=6",
+                str(master),
+            )
+            with (
+                patch.object(steinway, "SAMPLES", root),
+                patch.object(steinway, "source_note", return_value=(master, 96)),
+            ):
+                for layer in ("pp", "mf"):
+                    steinway.build_one(executable, layer, 96, {})
+
+            def rms(layer, start, duration, band="anull"):
+                report = steinway.run_ffmpeg(
+                    executable, "-ss", start, "-t", duration, "-i", str(root / layer / "C7.mp3"),
+                    "-af", band + ",astats@rms=measure_perchannel=none:measure_overall=RMS_level",
+                    "-f", "null", "-",
+                )
+                return samples.stat(report, "rms", "RMS level dB")
+
+            pp_attack = rms("pp", "0", "0.1")
+            self.assertLessEqual(pp_attack, rms("mf", "0", "0.1") - 7)
+            low_band = "lowpass=f=1350,lowpass=f=1350,lowpass=f=1350"
+            self.assertLessEqual(rms("pp", "0", "0.1", low_band), pp_attack - 16)
+            self.assertLess(rms("pp", "2", "1"), -75)
+
     def test_c7_pp_does_not_amplify_low_frequency_rumble(self):
         executable = samples.ffmpeg_executable()
         with TemporaryDirectory() as temp:

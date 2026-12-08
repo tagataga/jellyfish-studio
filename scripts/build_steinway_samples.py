@@ -170,15 +170,20 @@ def build_one(executable: str, layer: str, midi: int, links: dict[tuple[str, str
         loudness = integrated_loudness(report)
         if not math.isfinite(loudness) or loudness <= -70:
             raise ValueError(f"Master has no measurable note: {master.name}")
-        target_loudness = TARGET_LUFS[layer]
+        quiet_c7 = layer == "pp" and name == "C7"
+        # The quiet C7 take has an audible transient below its fundamental
+        # and residual noise after the note decays.
+        attack_filter = "highpass=f=1500,highpass=f=1500," if quiet_c7 else ""
+        early_fade = "afade=t=out:st=0.95:d=0.75," if quiet_c7 else ""
+        target_loudness = -31 if quiet_c7 else TARGET_LUFS[layer]
         gain = target_loudness - loudness
         # Trimming and limiting can change integrated loudness. Use the decoded
         # MP3 for feedback and apply every correction to the same prepared WAV.
         for _ in range(MAX_ENCODE_ATTEMPTS):
             filters = (
-                f"volume={gain:.2f}dB,alimiter=limit=0.79:attack=3:release=25:level=0:latency=1,"
+                f"{attack_filter}volume={gain:.2f}dB,alimiter=limit=0.79:attack=3:release=25:level=0:latency=1,"
                 "silenceremove=start_periods=1:start_threshold=-56dB:window=0.002,"
-                "apad=whole_dur=6,atrim=duration=6,afade=t=out:st=5.35:d=0.55"
+                f"apad=whole_dur=6,atrim=duration=6,{early_fade}afade=t=out:st=5.35:d=0.55"
             )
             run_ffmpeg(executable, "-loglevel", "error", "-y", "-i", str(prepared),
                        "-af", filters, "-c:a", "libmp3lame", "-b:a", "80k", str(encoded))
