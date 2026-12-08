@@ -155,9 +155,11 @@ def build_one(executable: str, layer: str, midi: int, links: dict[tuple[str, str
         prepared = Path(temp) / "prepared.wav"
         encoded = Path(temp) / target.name
         rate = round(SAMPLE_RATE * 2 ** ((midi - source_midi) / 12))
+        # C7 has low-frequency rumble that survives trimming and skews calibration.
+        remove_rumble = "highpass=f=750,highpass=f=750," if name == "C7" else ""
         prepare = (
             f"aformat=sample_rates={SAMPLE_RATE}:channel_layouts=mono,"
-            f"asetrate={rate},aresample={SAMPLE_RATE},"
+            f"asetrate={rate},aresample={SAMPLE_RATE},{remove_rumble}"
             "silenceremove=start_periods=1:start_threshold=-67dB:window=0.003,"
             "atrim=duration=6,apad=whole_dur=6"
         )

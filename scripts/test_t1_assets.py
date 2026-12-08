@@ -10,12 +10,37 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import build_steinway_samples as steinway
 import check_samples as samples
 import fetch_demo_midis as demos
 from build_sample_manifest import note_name
 
 
 class SampleTests(unittest.TestCase):
+    def test_c7_pp_does_not_amplify_low_frequency_rumble(self):
+        executable = samples.ffmpeg_executable()
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            master = root / "Piano.pp.C7.aiff"
+            # Model the steady low-frequency noise and the short, quiet C7 strike.
+            steinway.run_ffmpeg(
+                executable, "-f", "lavfi", "-i",
+                "aevalsrc=0.001*sin(2*PI*35*t)+"
+                "0.008*sin(2*PI*2093*t)*exp(-8*max(t-0.3\\,0))*gte(t\\,0.3):d=6",
+                str(master),
+            )
+            with (
+                patch.object(steinway, "SAMPLES", root),
+                patch.object(steinway, "source_note", return_value=(master, 96)),
+            ):
+                steinway.build_one(executable, "pp", 96, {})
+            report = steinway.run_ffmpeg(
+                executable, "-ss", "2", "-t", "1", "-i", str(root / "pp" / "C7.mp3"),
+                "-af", "lowpass=f=500,astats@rumble=measure_perchannel=none:measure_overall=RMS_level",
+                "-f", "null", "-",
+            )
+            self.assertLess(samples.stat(report, "rumble", "RMS level dB"), -60)
+
     def test_corrupt_mp3_fails_measurement_and_audition(self):
         executable = samples.ffmpeg_executable()
         with TemporaryDirectory() as temp:
