@@ -8,6 +8,7 @@ import math
 import os
 import re
 import stat as file_stat
+import struct
 import subprocess
 import sys
 import wave
@@ -66,7 +67,7 @@ def validate_pcm_wav(existing: BinaryIO, destination: Path, file_size: int) -> N
     with wave.open(existing) as recording:
         frame_size = recording.getnchannels() * recording.getsampwidth()
 
-    # wave rounds the declared data size down to whole frames and stops at that chunk.
+    # wave skips some fmt consistency checks and stops at the first data chunk.
     existing.seek(0)
     header = existing.read(12)
     if header[:4] != b"RIFF" or header[8:] != b"WAVE":
@@ -82,6 +83,18 @@ def validate_pcm_wav(existing: BinaryIO, destination: Path, file_size: int) -> N
         if chunk_end > min(riff_end, file_size):
             detail = "truncated PCM data" if is_data else "a RIFF chunk outside the WAV boundary"
             raise ValueError(f"Output WAV has {detail}: {destination}")
+        if chunk[:4] == b"fmt ":
+            fmt = existing.read(min(chunk_size, 16))
+            if len(fmt) != 16:
+                raise ValueError(f"Output WAV has a truncated PCM format: {destination}")
+            _, channels, sample_rate, byte_rate, block_align, bits = struct.unpack("<HHIIHH", fmt)
+            if sample_rate == 0:
+                raise ValueError(f"Output WAV has an invalid PCM sample rate: {destination}")
+            expected_align = channels * ((bits + 7) // 8)
+            if expected_align == 0 or block_align != expected_align:
+                raise ValueError(f"Output WAV has an invalid PCM block alignment: {destination}")
+            if byte_rate != sample_rate * block_align:
+                raise ValueError(f"Output WAV has an invalid PCM byte rate: {destination}")
         if is_data and chunk_size % frame_size:
             raise ValueError(f"Output WAV has an incomplete PCM frame: {destination}")
         existing.seek(chunk_end)

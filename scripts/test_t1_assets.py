@@ -215,6 +215,38 @@ class SampleTests(unittest.TestCase):
                     self.assertIn(f"{error}: {target}", report.getvalue())
                     self.assertEqual(target.read_bytes(), original)
 
+    def test_handoff_preserves_wav_with_invalid_pcm_format(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            target = root / ".handoff" / "T1" / "audition.wav"
+            target.parent.mkdir(parents=True)
+            self.render_wav(target)
+            valid = target.read_bytes()
+            fmt_start = valid.index(b"fmt ") + 8
+            for field, offset, length, value in (
+                ("sample rate", 4, 4, 0),
+                ("byte rate", 8, 4, 44100),
+                ("block alignment", 12, 2, 1),
+            ):
+                with self.subTest(field=field):
+                    start = fmt_start + offset
+                    original = valid[:start] + value.to_bytes(length, "little") + valid[start + length:]
+                    target.write_bytes(original)
+                    report = io.StringIO()
+                    with (
+                        patch.object(sys, "argv", ["check_samples.py", "--audition", str(target)]),
+                        patch.object(samples, "ROOT", root),
+                        patch.object(samples, "scan_samples", return_value=[]),
+                        patch.object(samples, "ffmpeg_executable"),
+                        patch.object(samples, "run_ffmpeg", side_effect=self.render_wav),
+                        contextlib.redirect_stdout(io.StringIO()),
+                        contextlib.redirect_stderr(report),
+                    ):
+                        result = samples.main()
+
+                    self.assertEqual((result, target.read_bytes()), (1, original))
+                    self.assertIn(f"{field}: {target}", report.getvalue())
+
     @staticmethod
     def render_wav(*args, frames=b"\x00\x00"):
         with wave.open(str(args[-1]), "wb") as wav:
