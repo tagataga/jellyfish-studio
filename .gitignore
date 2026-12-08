@@ -10,9 +10,13 @@ data/
 *.db-journal
 *.db-wal
 
-# 可选本地真实施坦威采样与第三方示范 MIDI（通过 scripts/ 一键下载，不提交到 Git 保持仓库纯净 MIT）
-web/assets/samples/
-web/assets/demos/
+# 资产构建的本地下载缓存
+.cache/
+
+# 旧版运行时仍使用的本地采样，避免与正式版本一起入库
+/web/assets/samples/*.mp3
+/web/assets/samples/pp/
+/web/assets/samples/ff/
 
 # 系统与编辑器杂项
 .DS_Store

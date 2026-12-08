@@ -10,10 +10,11 @@ from __future__ import annotations
 import concurrent.futures
 import sys
 import urllib.request
-from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-DEMOS_DIR = BASE_DIR / "web" / "assets" / "demos"
+from build_sample_manifest import CACHE, ROOT, write_atomic
+
+DEMOS_DIR = ROOT / "web" / "assets" / "demos"
+DEMO_CACHE = CACHE / "asap"
 RAW_BASE = "https://raw.githubusercontent.com/fosfrancesco/asap-dataset/master/"
 
 DEMO_MAP: dict[str, str] = {
@@ -33,21 +34,35 @@ DEMO_MAP: dict[str, str] = {
 }
 
 
+def valid_midi(data: bytes) -> bool:
+    if len(data) < 14 or not data.startswith(b"MThd\x00\x00\x00\x06"):
+        return False
+    offset = 14
+    tracks = int.from_bytes(data[10:12], "big")
+    for _ in range(tracks):
+        if offset + 8 > len(data) or data[offset:offset + 4] != b"MTrk":
+            return False
+        offset += 8 + int.from_bytes(data[offset + 4:offset + 8], "big")
+    return tracks > 0 and offset == len(data)
+
+
 def download_one(local_name: str, remote_rel: str) -> tuple[str, int]:
+    cached = DEMO_CACHE / remote_rel
+    data = cached.read_bytes() if cached.is_file() else b""
+    if not valid_midi(data):
+        req = urllib.request.Request(RAW_BASE + remote_rel, headers={"User-Agent": "Jellyfish-Studio/1.0"})
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            data = resp.read()
+        if not valid_midi(data):
+            raise ValueError(f"{remote_rel} 不是完整的标准 MIDI 文件")
+        write_atomic(cached, data)
     target = DEMOS_DIR / local_name
-    if target.exists() and target.stat().st_size > 2000:
-        return (local_name, target.stat().st_size)
-    req = urllib.request.Request(RAW_BASE + remote_rel, headers={"User-Agent": "Jellyfish-Studio/1.0"})
-    with urllib.request.urlopen(req, timeout=25) as resp:
-        data = resp.read()
-    if not data.startswith(b"MThd"):
-        raise RuntimeError(f"{local_name} 不是有效的标准 MIDI 文件")
-    target.write_bytes(data)
-    return (local_name, len(data))
+    if not target.is_file() or target.read_bytes() != data:
+        write_atomic(target, data)
+    return local_name, len(data)
 
 
 def main() -> int:
-    DEMOS_DIR.mkdir(parents=True, exist_ok=True)
     ok = 0
     total_bytes = 0
     errors: list[str] = []
@@ -63,11 +78,10 @@ def main() -> int:
             except Exception as exc:
                 errors.append(f"{k}: {exc}")
 
-    print(f"Downloaded {ok}/{len(DEMO_MAP)} authentic demo MIDIs ({total_bytes / 1024:.1f} KB) -> {DEMOS_DIR}")
-    if errors:
-        print("Errors:", "; ".join(errors[:5]), file=sys.stderr)
-        return 1
-    return 0
+    print(f"Available: {ok}/{len(DEMO_MAP)} demo MIDIs ({total_bytes / 1024:.1f} KB) -> {DEMOS_DIR}")
+    for error in sorted(errors):
+        print(error, file=sys.stderr)
+    return int(bool(errors))
 
 
 if __name__ == "__main__":
