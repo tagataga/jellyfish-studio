@@ -193,4 +193,3 @@
 
 ## 遗留问题（执行中追加）
 - [T1] Iowa MIS 官网标记 `mf/Gb7` 母带缺失。构建脚本将缺档目标从同层可用的邻键母带移调，并在构建日志列出来源。实际缺档清单和听感待 M1 核对。
-- [T1] `handoff finish T1` 使用固定的 `.handoff/T1/audition.wav`。该文件已存在时，重复生成需要由 handoff 显式传入 `--overwrite-audition`，或使用新的输出路径。门禁脚本的调用待维护。

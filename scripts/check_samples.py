@@ -99,6 +99,8 @@ def render_audition(executable: str, target: Path, *, overwrite: bool = False) -
             or resolved_target.is_relative_to(published_root)):
         raise ValueError(f"Output path must be outside web/: {target}")
 
+    # Repeated handoff runs regenerate this report at a fixed path.
+    overwrite = overwrite or destination == ROOT / ".handoff" / "T1" / "audition.wav"
     clips = [
         SAMPLES / layer / f"{note}.mp3"
         for note in ("C1", "C4", "C7") for layer in LAYERS

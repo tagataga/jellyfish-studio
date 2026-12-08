@@ -68,6 +68,35 @@ class SampleTests(unittest.TestCase):
                     samples.render_audition("ffmpeg", target)
             self.assertEqual(target.read_bytes(), b"created during render")
 
+    def test_handoff_can_regenerate_its_audition_wav(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            target = root / ".handoff" / "T1" / "audition.wav"
+            target.parent.mkdir(parents=True)
+            self.render_wav(target)
+            report = io.StringIO()
+
+            def render(*args):
+                self.render_wav(*args, frames=b"\x01\x00")
+
+            with (
+                patch.object(sys, "argv", ["check_samples.py", "--audition", str(target)]),
+                patch.object(samples, "ROOT", root),
+                patch.object(samples, "scan_samples", return_value=[]),
+                patch.object(samples, "ffmpeg_executable"),
+                patch.object(samples, "run_ffmpeg", side_effect=render),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(report),
+            ):
+                self.assertEqual(samples.main(), 0, report.getvalue())
+                with wave.open(str(target)) as wav:
+                    self.assertEqual(wav.readframes(1), b"\x01\x00")
+
+                target.write_bytes(b"invalid WAV")
+                self.assertEqual(samples.main(), 1)
+                self.assertIn("not a readable PCM WAV file", report.getvalue())
+                self.assertEqual(target.read_bytes(), b"invalid WAV")
+
     def test_audition_cli_overwrites_only_a_valid_wav_with_explicit_flag(self):
         for valid_wav in (False, True):
             with self.subTest(valid_wav=valid_wav), TemporaryDirectory() as temp:
