@@ -1,0 +1,10 @@
+# Jellyfish Studio · Codex 项目配置
+# 只在「已信任」的项目中生效：第一次在仓库根运行 codex 时选择信任。
+# 钩子定义在同目录 hooks.json（jf-guard），首次需在 codex 中用 /hooks 审阅并信任。
+
+sandbox_mode = "workspace-write"        # 可写工作区；越界与联网需要审批。不要改成 danger-full-access
+approval_policy = "on-request"
+model_reasoning_effort = "medium"       # 高强度 Task（T4–T8）由 handoff exec 用 -c 覆盖为 high
+
+[sandbox_workspace_write]
+network_access = false                  # 下载与推送由 handoff 在沙箱外执行，代理不需要联网

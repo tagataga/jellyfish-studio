@@ -1,0 +1,73 @@
+{
+  "_comment": "每步允许改动的文件（glob）。由 scripts/verify.mjs（S1）与 scripts/agent-guard.mjs（编辑前拦截）共同使用。与 TASKS_REFACTOR.md / UI_HANDOFF.md 的「涉及」保持一致；改「涉及」时同步改这里。",
+  "protected": [
+    "AGENTS.md",
+    ".gitattributes",
+    "package.json",
+    "package-lock.json",
+    ".codex/**",
+    ".agents/**",
+    "docs/refactor/HANDOFF.md",
+    "docs/refactor/UI_RULES.md",
+    "docs/refactor/SECOND_REVIEW.md",
+    "docs/refactor/scope.json",
+    "docs/refactor/review.schema.json",
+    "docs/refactor/MILESTONES.md",
+    "scripts/verify.mjs",
+    "scripts/handoff.mjs",
+    "scripts/agent-guard.mjs",
+    "scripts/lib/**",
+    "web/vendor/pdfjs/**"
+  ],
+  "exceptions": {
+    "refactor": ["docs/refactor/TASKS_REFACTOR.md", "scripts/smoke.mjs"],
+    "ui": ["docs/refactor/UI_HANDOFF.md", "scripts/smoke.mjs"]
+  },
+  "steps": {
+    "T1": [".gitignore", "scripts/*.py", "web/assets/samples/v1/**", "web/assets/demos/**"],
+    "T2": [
+      "db.py", "server.py", "start_studio.*",
+      "web/mobile.html", "web/ipad.html", "web/css/mobile.css",
+      "web/js/{mobile-app,quiz-module,memory-module,library-module,roulette-module}.js",
+      "web/vendor/qrcode.min.js",
+      "web/index.html", "web/js/app.js", "web/js/stage-module.js", "web/js/piano-keyboard.js",
+      "web/js/audio-engine.js", "web/js/midi-bridge.js", "web/sw.js"
+    ],
+    "T3": ["web/css/studio.css", "web/js/app.js"],
+    "T4": ["web/js/audio-engine.js", "web/js/core/audio-engine.js", "tests/audio-engine.test.mjs", "scripts/audio-probe.mjs"],
+    "T5": ["web/js/core/audio-engine.js", "web/js/app.js", "web/index.html", "tests/audio-loading.test.mjs", "scripts/audio-probe.mjs"],
+    "T6": [
+      "web/js/core/event-bus.js", "web/js/core/piano-controller.js", "tests/piano-controller.test.mjs",
+      "web/js/midi-bridge.js", "web/js/piano-keyboard.js", "web/js/stage-module.js", "web/js/app.js"
+    ],
+    "T7": [
+      "web/js/core/keyboard-geometry.js", "tests/keyboard-geometry.test.mjs",
+      "web/js/piano-keyboard.js", "web/js/ui/keyboard-view.js",
+      "web/js/stage-module.js", "web/js/app.js", "web/css/studio.css", "scripts/perf.mjs"
+    ],
+    "T8": [
+      "web/js/midi-bridge.js", "web/js/core/midi-input.js", "web/js/core/transport.js",
+      "web/js/demo-repertoire.js", "web/js/core/demo-repertoire.js",
+      "web/js/stage-module.js", "web/js/app.js",
+      "tests/transport.test.mjs", "tests/midi-parse.test.mjs"
+    ],
+    "T9": [
+      "web/js/core/chord-detector.js", "tests/chord-detector.test.mjs",
+      "web/js/stage-module.js", "web/js/ui/stage-view.js",
+      "web/js/staff-svg.js", "web/js/ui/staff-svg.js",
+      "web/js/export-utils.js", "web/js/ui/export-utils.js"
+    ],
+    "T10": ["web/js/*.js", "web/js/ui/**", "web/index.html", "web/css/studio.css"],
+    "T11": [
+      "web/sw.js", "web/_headers", "web/manifest.webmanifest", "web/index.html",
+      "README.md", "THIRD_PARTY_LICENSES.md", "scripts/check-deploy.mjs", "scripts/ui-budget.mjs"
+    ],
+    "U1": ["web/css/**", "web/index.html", "web/js/ui/**", "web/sw.js"],
+    "U2": ["web/css/**", "web/index.html", "web/js/ui/**", "web/sw.js"],
+    "U3": ["web/css/**", "web/index.html", "web/js/ui/**", "web/sw.js"],
+    "U4": ["web/css/**", "web/index.html", "web/js/ui/**", "web/sw.js"],
+    "U5": ["web/css/**", "web/index.html", "web/js/ui/**", "web/sw.js"],
+    "U6": ["web/css/**", "web/index.html", "web/js/ui/**", "web/sw.js"],
+    "U7": ["web/css/**", "web/index.html", "web/js/ui/**", "web/sw.js"]
+  }
+}

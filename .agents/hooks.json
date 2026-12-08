@@ -1,0 +1,21 @@
+{
+  "jf-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [{ "type": "command", "command": "node scripts/agent-guard.mjs --harness agy", "timeout": 30 }]
+      },
+      {
+        "matcher": "write_file",
+        "hooks": [{ "type": "command", "command": "node scripts/agent-guard.mjs --harness agy", "timeout": 30 }]
+      },
+      {
+        "matcher": "edit_file",
+        "hooks": [{ "type": "command", "command": "node scripts/agent-guard.mjs --harness agy", "timeout": 30 }]
+      }
+    ],
+    "Stop": [
+      { "type": "command", "command": "node scripts/agent-guard.mjs --harness agy", "timeout": 180 }
+    ]
+  }
+}

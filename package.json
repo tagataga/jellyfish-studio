@@ -1,0 +1,12 @@
+{
+  "name": "jellyfish-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "verify": "node scripts/verify.mjs",
+    "handoff": "node scripts/handoff.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2"
+  }
+}

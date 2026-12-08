@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "issues"],
+  "properties": {
+    "verdict": { "type": "string", "enum": ["pass", "fix_required"] },
+    "summary": { "type": "string" },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "category", "file", "detail", "fix"],
+        "properties": {
+          "severity": { "type": "string", "enum": ["严重", "一般", "建议"] },
+          "category": { "type": "string", "enum": ["越界", "测试放宽", "操作遗漏", "红线", "触控音频iOS", "汇报可信度", "其他"] },
+          "file": { "type": "string" },
+          "detail": { "type": "string" },
+          "fix": { "type": "string" }
+        }
+      }
+    }
+  }
+}
