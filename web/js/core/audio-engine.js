@@ -765,7 +765,7 @@ export class PianoAudioEngine {
       if (at !== when) gain.setValueAtTime(level, at);
       if (tau !== Infinity) gain.setTargetAtTime(0, at, tau);
       // 制音器接近琴弦时先削弱高次泛音，完全贴合时也会压低基频。
-      const openness = tau === Infinity ? 1 : damperPosition(depth) ** 3.5;
+      const openness = tau === Infinity ? 1 : damperPosition(depth) ** 2;
       const hz = voice.closedCutoff * (OPEN_DAMPER_CUTOFF / voice.closedCutoff) ** openness;
       cutoff.setTargetAtTime(hz, at, 0.025);
     }
