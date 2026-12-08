@@ -16,7 +16,8 @@ from build_sample_manifest import CACHE, ROOT, write_atomic
 
 DEMOS_DIR = ROOT / "web" / "assets" / "demos"
 DEMO_CACHE = CACHE / "asap"
-RAW_BASE = "https://raw.githubusercontent.com/fosfrancesco/asap-dataset/master/"
+ASAP_REVISION = "afc815c75c42e83a79c03feb6da8a35e77d4c6b8"  # v1.2
+RAW_BASE = f"https://raw.githubusercontent.com/fosfrancesco/asap-dataset/{ASAP_REVISION}/"
 
 DEMO_MAP: dict[str, str] = {
     "ravel_pavane.mid": "Ravel/Pavane/ChenS03.mid",
@@ -64,25 +65,32 @@ def valid_midi(data: bytes) -> bool:
     return tracks > 0 and offset == len(data)
 
 
+def blob_id(data: bytes) -> str:
+    header = f"blob {len(data)}\0".encode("ascii")
+    return hashlib.sha1(header + data, usedforsecurity=False).hexdigest()
+
+
 def download_one(local_name: str, remote_rel: str) -> tuple[str, int]:
-    cached = DEMO_CACHE / remote_rel
+    expected = PUBLISHED_BLOBS[local_name]
     target = DEMOS_DIR / local_name
+    if target.is_file():
+        published = target.read_bytes()
+        if blob_id(published) == expected:
+            return local_name, len(published)
+
+    cached = DEMO_CACHE / remote_rel
     data = cached.read_bytes() if cached.is_file() else b""
-    if not valid_midi(data):
-        if target.is_file():
-            published = target.read_bytes()
-            header = f"blob {len(published)}\0".encode("ascii")
-            digest = hashlib.sha1(header + published, usedforsecurity=False).hexdigest()
-            if digest == PUBLISHED_BLOBS.get(local_name):
-                return local_name, len(published)
+    if blob_id(data) != expected:
         req = urllib.request.Request(RAW_BASE + remote_rel, headers={"User-Agent": "Jellyfish-Studio/1.0"})
         with urllib.request.urlopen(req, timeout=25) as resp:
             data = resp.read()
         if not valid_midi(data):
             raise ValueError(f"{remote_rel} 不是完整的标准 MIDI 文件")
+        actual = blob_id(data)
+        if actual != expected:
+            raise ValueError(f"{remote_rel} 摘要不匹配（预期 {expected}，实际 {actual}）")
         write_atomic(cached, data)
-    if not target.is_file() or target.read_bytes() != data:
-        write_atomic(target, data)
+    write_atomic(target, data)
     return local_name, len(data)
 
 
