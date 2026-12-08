@@ -23,6 +23,8 @@ INDEX_URL = "https://theremin.music.uiowa.edu/MISpiano.html"
 SOURCE_CACHE = CACHE / "iowa-mis"
 SAMPLE_RATE = 44_100
 TARGET_LUFS = {"pp": -29, "mf": -24, "ff": -19}
+LOUDNESS_TOLERANCE = 1.0
+MAX_ENCODE_ATTEMPTS = 6
 MASTER_NAME = re.compile(r"Piano\.(pp|mf|ff)\.([A-G][b#]?\d)\.aiff", re.I)
 MASTER_LOCKS = {(layer, midi): Lock() for layer in LAYERS for midi in LAYERS["mf"]}
 
@@ -166,15 +168,28 @@ def build_one(executable: str, layer: str, midi: int, links: dict[tuple[str, str
         loudness = integrated_loudness(report)
         if not math.isfinite(loudness) or loudness <= -70:
             raise ValueError(f"Master has no measurable note: {master.name}")
-        gain = TARGET_LUFS[layer] - loudness
-        filters = (
-            f"volume={gain:.2f}dB,alimiter=limit=0.79:attack=3:release=25:level=0:latency=1,"
-            "silenceremove=start_periods=1:start_threshold=-56dB:window=0.002,"
-            "apad=whole_dur=6,atrim=duration=6,afade=t=out:st=5.35:d=0.55"
-        )
-        run_ffmpeg(executable, "-loglevel", "error", "-i", str(prepared),
-                   "-af", filters, "-c:a", "libmp3lame", "-b:a", "80k", str(encoded))
-        encoded.replace(target)
+        target_loudness = TARGET_LUFS[layer]
+        gain = target_loudness - loudness
+        # Trimming and limiting can change integrated loudness. Use the decoded
+        # MP3 for feedback and apply every correction to the same prepared WAV.
+        for _ in range(MAX_ENCODE_ATTEMPTS):
+            filters = (
+                f"volume={gain:.2f}dB,alimiter=limit=0.79:attack=3:release=25:level=0:latency=1,"
+                "silenceremove=start_periods=1:start_threshold=-56dB:window=0.002,"
+                "apad=whole_dur=6,atrim=duration=6,afade=t=out:st=5.35:d=0.55"
+            )
+            run_ffmpeg(executable, "-loglevel", "error", "-y", "-i", str(prepared),
+                       "-af", filters, "-c:a", "libmp3lame", "-b:a", "80k", str(encoded))
+            report = run_ffmpeg(executable, "-i", str(encoded), "-af", "ebur128",
+                                "-f", "null", "-")
+            loudness = integrated_loudness(report)
+            correction = target_loudness - loudness
+            if abs(correction) <= LOUDNESS_TOLERANCE:
+                encoded.replace(target)
+                break
+            gain += correction
+        else:
+            raise ValueError(f"Encoded loudness {loudness:.1f} LUFS did not reach {target_loudness} LUFS")
     if source_midi != midi:
         return f"{layer}/{name}: retuned from official {layer}/{note_name(source_midi)}"
     return ""
