@@ -97,6 +97,13 @@ class SampleTests(unittest.TestCase):
                 self.assertIn("not a readable PCM WAV file", report.getvalue())
                 self.assertEqual(target.read_bytes(), b"invalid WAV")
 
+                self.render_wav(target, frames=b"\x02\x00\x03\x00")
+                truncated = target.read_bytes()[:-1]
+                target.write_bytes(truncated)
+                self.assertEqual(samples.main(), 1)
+                self.assertIn("truncated PCM data", report.getvalue())
+                self.assertEqual(target.read_bytes(), truncated)
+
     def test_audition_cli_overwrites_only_a_valid_wav_with_explicit_flag(self):
         for valid_wav in (False, True):
             with self.subTest(valid_wav=valid_wav), TemporaryDirectory() as temp:

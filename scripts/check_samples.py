@@ -73,8 +73,15 @@ def write_audition(wav: Path, destination: Path, overwrite: bool) -> None:
     if not file_stat.S_ISREG(destination.lstat().st_mode):
         raise ValueError(f"Output must be a regular WAV file to overwrite: {destination}")
     try:
-        with destination.open("rb") as existing, wave.open(existing):
+        with destination.open("rb") as existing, wave.open(existing) as recording:
             validated = os.fstat(existing.fileno())
+            frame_size = recording.getnchannels() * recording.getsampwidth()
+            remaining = recording.getnframes()
+            while remaining:
+                frames = min(remaining, 65536)
+                if len(recording.readframes(frames)) != frames * frame_size:
+                    raise ValueError(f"Output WAV has truncated PCM data: {destination}")
+                remaining -= frames
     except (EOFError, wave.Error) as exc:
         raise ValueError(f"Output is not a readable PCM WAV file: {destination}") from exc
     current = destination.lstat()
