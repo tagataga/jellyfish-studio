@@ -83,7 +83,8 @@ function workMessage(id) {
   const noteFile = path.join(stepDir(id), "commit-msg.txt");
   const note = existsSync(noteFile) ? lines(readFileSync(noteFile, "utf8"))[0]?.trim().slice(0, 80) : "";
   rmSync(noteFile, { force: true });
-  if (!lastTaskCommit(base)) return `${step.id}: ${note || stepTitle(step)}`;
+  // 里程碑失败后的修复：基线是修复开始时的 HEAD，之前的提交都不在 base..HEAD 里，但仍是修复，不是首次提交
+  if (!lastTaskCommit(base) && st.current?.mode !== "milestone-fix") return `${step.id}: ${note || stepTitle(step)}`;
   const n = lines(gitTry(["log", "--format=%s", `${base}..HEAD`]).out).filter((s) => s.startsWith(`${step.id}-fix:`)).length + 1;
   const what = st.current?.mode === "milestone-fix" ? `${st.current.milestone} 失败项修复` : `第 ${n} 轮修复`;
   return `${step.id}-fix: ${note || what}`;
@@ -449,7 +450,11 @@ function runReview(id, dir, bundlePath, prev = null) {
   review._head = revParse("HEAD");
   review._reviewer = reviewer;
   const final = path.join(dir, "review.json");
-  if (existsSync(final)) copyFileSync(final, path.join(dir, `review-${prev?.round ?? "old"}.json`));
+  if (existsSync(final)) {
+    // 归档名带轮次和 HEAD，里程碑修复等新一轮次不会覆盖之前的归档
+    const old = readJson(final) ?? {};
+    copyFileSync(final, path.join(dir, `review-${old._round ?? prev?.round ?? 0}-${String(old._head ?? "old").slice(0, 8)}.json`));
+  }
   writeFileSync(final, JSON.stringify(review, null, 2), "utf8");
   const md = [
     `# ${id} 审查结果（${reviewer}，第 ${review._round} 轮）`,
@@ -547,7 +552,7 @@ function legacyFromReviews(id) {
   const dir = stepDir(id);
   const doc = readText(stepOf(id).phase === "ui" ? UI_DOC : TASKS_DOC);
   const reviews = (existsSync(dir) ? readdirSync(dir) : [])
-    .filter((f) => /^review(-[\w]+)?\.json$/.test(f))
+    .filter((f) => /^review(-[\w-]+)?\.json$/.test(f))
     .map((f) => readJson(path.join(dir, f)))
     .filter((r) => r && Array.isArray(r.issues))
     .sort((a, b) => (a._round ?? 0) - (b._round ?? 0));
