@@ -9,6 +9,7 @@
 //                                                         （第二轮起只审上一轮问题与修复 diff；--fresh-review 强制从头审）
 //   node scripts/handoff.mjs fix <ID> [--exec] [--milestone M2]   按修复清单修复
 //   node scripts/handoff.mjs accept <ID> [--force "理由"] 手动放行（通常由 finish 自动完成）
+//   node scripts/handoff.mjs legacy <ID>                  把各轮审查的一般 / 建议问题补记进遗留问题（已有的跳过）
 //   node scripts/handoff.mjs milestone <M1..M4> [--url <preview>] [--only-failed]   里程碑：先跑自动项，再逐条问人工项
 //   node scripts/handoff.mjs serve [--port 8080]          局域网静态服务，供真机访问 web/
 //   node scripts/handoff.mjs run [--until <ID>] [--max-fix 2]      连续推进，遇到里程碑 / 失败 / 视觉阶段时停下
@@ -539,6 +540,44 @@ function finish(id) {
   return accept(id);
 }
 
+// ---------------- 遗留问题 ----------------
+// 汇总本步骤所有轮次的审查（review.json 与归档的 review-N.json）里不阻止放行的问题，
+// 按「文件 + 描述」去重，并跳过遗留问题里已经有的条目。只看最新一轮会漏掉前几轮的一般 / 建议问题。
+function legacyFromReviews(id) {
+  const dir = stepDir(id);
+  const doc = readText(stepOf(id).phase === "ui" ? UI_DOC : TASKS_DOC);
+  const reviews = (existsSync(dir) ? readdirSync(dir) : [])
+    .filter((f) => /^review(-[\w]+)?\.json$/.test(f))
+    .map((f) => readJson(path.join(dir, f)))
+    .filter((r) => r && Array.isArray(r.issues))
+    .sort((a, b) => (a._round ?? 0) - (b._round ?? 0));
+  const seen = new Set();
+  const out = [];
+  const add = (key, detail, text) => {
+    if (seen.has(key) || doc.includes(detail)) return;
+    seen.add(key);
+    out.push(text);
+  };
+  for (const r of reviews) {
+    const tag = r._round ? `第${r._round}轮` : "";
+    for (const i of r.issues.filter((i) => i.severity !== "严重")) {
+      add(`${i.file}|${i.detail}`, i.detail, `[${id} 审查${tag}·${i.severity}${i.downgraded ? `（${i.downgraded}，由严重降级）` : ""}] ${i.file}：${i.detail}（${i.fix}）`);
+    }
+    for (const p of (r.previous ?? []).filter((p) => p.resolved && /不成立/.test(p.note ?? ""))) {
+      add(`|${p.detail}`, p.detail, `[${id} 审查·按威胁模型不修] ${p.detail}`);
+    }
+  }
+  return out;
+}
+function legacy(id) {
+  const step = needStep(id);
+  const items = legacyFromReviews(step.id);
+  if (!items.length) return say(`${step.id} 各轮审查的一般 / 建议问题都已在遗留问题中。`);
+  appendLegacyIssues(step.id, items);
+  commitDocs(`chore(handoff): ${step.id} 补记遗留问题`);
+  say(`已补记 ${items.length} 条：\n${items.map((t) => `- ${t}`).join("\n")}`);
+}
+
 // ---------------- accept ----------------
 function accept(id) {
   const step = needStep(id);
@@ -553,8 +592,7 @@ function accept(id) {
     if (blockingOf(review).length) die(`${id} 审查有严重问题。确需放行请加 --force "理由"。`);
   }
   const base = resolveBase(id);
-  const legacy = (review?.issues ?? []).filter((i) => i.severity !== "严重").map((i) => `[${id} 审查·${i.severity}${i.downgraded ? `（${i.downgraded}，由严重降级）` : ""}] ${i.file}：${i.detail}（${i.fix}）`);
-  legacy.push(...(review?.previous ?? []).filter((p) => p.resolved && /不成立/.test(p.note ?? "")).map((p) => `[${id} 审查·按威胁模型不修] ${p.detail}`));
+  const legacy = legacyFromReviews(id);
   if (force) legacy.push(...blockingOf(review).map((b) => `[${id} 强制放行时未修的审查问题] ${b.file ? `${b.file}：` : ""}${b.detail}`));
   if (force) legacy.push(`[${id} 强制放行 ${today()}] ${force}`);
   appendLegacyIssues(id, legacy);
@@ -789,6 +827,7 @@ const table = {
   finish: () => finish(pos[0]),
   fix: () => fix(pos[0]),
   accept: () => accept(pos[0]),
+  legacy: () => legacy(pos[0]),
   milestone: () => milestone(pos[0]),
   serve: () => serve(),
   run: () => run(),
