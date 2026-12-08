@@ -8,10 +8,11 @@ import math
 import re
 import subprocess
 import sys
+from os.path import abspath
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from build_sample_manifest import LAYERS, SAMPLES, scan_samples
+from build_sample_manifest import LAYERS, ROOT, SAMPLES, scan_samples
 from build_steinway_samples import SAMPLE_RATE, ffmpeg_executable, integrated_loudness, run_ffmpeg
 
 
@@ -58,6 +59,19 @@ def measure(executable: str, path: Path) -> tuple[float, list[str]]:
 
 
 def render_audition(executable: str, target: Path) -> None:
+    published = ROOT / "web"
+    try:
+        published_root = published.resolve()
+        destination = target.parent.resolve() / target.name
+        resolved_target = target.resolve()
+    except RuntimeError as exc:
+        raise ValueError(f"Cannot resolve audition output path {target}: {exc}") from exc
+    # replace() writes the directory entry, even if it is a symlink.
+    if (Path(abspath(target)).is_relative_to(published)
+            or destination.is_relative_to(published_root)
+            or resolved_target.is_relative_to(published_root)):
+        raise ValueError(f"Output path must be outside web/: {target}")
+
     clips = [
         SAMPLES / layer / f"{note}.mp3"
         for note in ("C1", "C4", "C7") for layer in LAYERS
@@ -66,12 +80,12 @@ def render_audition(executable: str, target: Path) -> None:
     filters = [f"[{i}:a]apad=pad_dur=0.3[clip{i}]" for i in range(len(clips) - 1)]
     streams = "".join(f"[clip{i}]" for i in range(len(clips) - 1)) + f"[{len(clips) - 1}:a]"
     filters.append(f"{streams}concat=n={len(clips)}:v=0:a=1[out]")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=target.parent) as temp:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as temp:
         wav = Path(temp) / "audition.wav"
         run_ffmpeg(executable, "-loglevel", "error", *inputs,
                    "-filter_complex", ";".join(filters), "-map", "[out]", "-c:a", "pcm_s16le", str(wav))
-        wav.replace(target)
+        wav.replace(destination)
     print(f"Audition WAV: {target}")
 
 
