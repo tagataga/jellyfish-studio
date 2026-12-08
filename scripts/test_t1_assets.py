@@ -16,6 +16,54 @@ from build_sample_manifest import note_name
 
 
 class SampleTests(unittest.TestCase):
+    def test_corrupt_mp3_fails_measurement_and_audition(self):
+        executable = samples.ffmpeg_executable()
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            sample_root = root / "samples"
+            sample = sample_root / "pp" / "C1.mp3"
+            sample.parent.mkdir(parents=True)
+            samples.run_ffmpeg(
+                executable, "-f", "lavfi", "-i",
+                "sine=frequency=440:sample_rate=44100:duration=1",
+                "-af", "afade=t=out:st=0.65:d=0.2",
+                "-c:a", "libmp3lame", "-b:a", "128k",
+                "-id3v2_version", "0", str(sample),
+            )
+            self.assertEqual(samples.measure(executable, sample)[1], [])
+            clean = sample.read_bytes()
+            for note in ("C1", "C4", "C7"):
+                for layer in samples.LAYERS:
+                    clip = sample_root / layer / f"{note}.mp3"
+                    clip.parent.mkdir(exist_ok=True)
+                    clip.write_bytes(clean)
+
+            # 128 kbps MPEG-1 Layer III at 44.1 kHz uses 417-byte frames plus padding.
+            frame = 0
+            for _ in range(12):
+                self.assertEqual(clean[frame:frame + 2], b"\xff\xfb")
+                frame += 417 + ((clean[frame + 2] >> 1) & 1)
+            sample.write_bytes(clean[:frame] + b"\0" * 4 + clean[frame + 4:])
+            target = root / "audition.wav"
+            report = io.StringIO()
+            entries = [{"layer": "pp", "name": "C1", "midi": 24}]
+            with (
+                patch.object(sys, "argv", ["check_samples.py", "--audition", str(target)]),
+                patch.object(samples, "SAMPLES", sample_root),
+                patch.object(samples, "scan_samples", return_value=entries),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(report),
+            ):
+                result = samples.main()
+
+            self.assertEqual(result, 1, report.getvalue())
+            measurement, separator, audition = report.getvalue().partition("Audition:")
+            self.assertIn("pp/C1:", measurement)
+            self.assertIn("Header missing", measurement)
+            self.assertTrue(separator)
+            self.assertIn("Header missing", audition)
+            self.assertFalse(target.exists())
+
     def test_mf_anchor_gap_exceeds_limit_while_semitones_pass(self):
         midis = range(60, 64)
         entries = [{"layer": "mf", "name": note_name(midi), "midi": midi} for midi in midis]
@@ -135,6 +183,36 @@ class SampleTests(unittest.TestCase):
                 else:
                     self.assertEqual(result, 1, report.getvalue())
                     self.assertIn("WAV", report.getvalue())
+                    self.assertEqual(target.read_bytes(), original)
+
+    def test_handoff_preserves_wav_with_incomplete_pcm_frame(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            target = root / ".handoff" / "T1" / "audition.wav"
+            target.parent.mkdir(parents=True)
+            self.render_wav(target)
+            valid = target.read_bytes()
+            for tail, error in ((b"", "truncated PCM data"), (b"\x01\x00", "incomplete PCM frame")):
+                with self.subTest(error=error):
+                    original = (
+                        valid[:4] + b"\x28\0\0\0" + valid[8:40]
+                        + b"\x03\0\0\0" + valid[44:] + tail
+                    )
+                    target.write_bytes(original)
+                    report = io.StringIO()
+                    with (
+                        patch.object(sys, "argv", ["check_samples.py", "--audition", str(target)]),
+                        patch.object(samples, "ROOT", root),
+                        patch.object(samples, "scan_samples", return_value=[]),
+                        patch.object(samples, "ffmpeg_executable"),
+                        patch.object(samples, "run_ffmpeg", side_effect=self.render_wav),
+                        contextlib.redirect_stdout(io.StringIO()),
+                        contextlib.redirect_stderr(report),
+                    ):
+                        result = samples.main()
+
+                    self.assertEqual(result, 1, report.getvalue())
+                    self.assertIn(f"{error}: {target}", report.getvalue())
                     self.assertEqual(target.read_bytes(), original)
 
     @staticmethod

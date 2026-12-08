@@ -14,6 +14,7 @@ import wave
 from os.path import abspath, samestat
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import BinaryIO
 
 from build_sample_manifest import LAYERS, ROOT, SAMPLES, scan_samples
 from build_steinway_samples import SAMPLE_RATE, ffmpeg_executable, integrated_loudness, run_ffmpeg
@@ -34,7 +35,7 @@ def measure(executable: str, path: Path) -> tuple[float, list[str]]:
         f"[tail]areverse,atrim=end_sample={SAMPLE_RATE // 20},"
         "astats@tail=measure_perchannel=none:measure_overall=Peak_level[ending]"
     )
-    report = run_ffmpeg(executable, "-i", str(path), "-filter_complex", filters,
+    report = run_ffmpeg(executable, "-xerror", "-i", str(path), "-filter_complex", filters,
                         "-map", "[measured]", "-map", "[ending]", "-f", "null", "-")
     errors = []
     audio_format = r"Stream #0:\d+.*?Audio: mp3(?: \([^)]+\))?, 44100 Hz, mono\b"
@@ -61,6 +62,33 @@ def measure(executable: str, path: Path) -> tuple[float, list[str]]:
     return loudness, errors
 
 
+def validate_pcm_wav(existing: BinaryIO, destination: Path, file_size: int) -> None:
+    with wave.open(existing) as recording:
+        frame_size = recording.getnchannels() * recording.getsampwidth()
+
+    # wave rounds the declared data size down to whole frames and stops at that chunk.
+    existing.seek(0)
+    header = existing.read(12)
+    if header[:4] != b"RIFF" or header[8:] != b"WAVE":
+        raise ValueError(f"Output is not a readable PCM WAV file: {destination}")
+    riff_end = 8 + int.from_bytes(header[4:8], "little")
+    while existing.tell() < riff_end:
+        chunk = existing.read(8)
+        if len(chunk) != 8:
+            raise ValueError(f"Output WAV has a truncated RIFF chunk header: {destination}")
+        chunk_size = int.from_bytes(chunk[4:], "little")
+        chunk_end = existing.tell() + chunk_size + (chunk_size & 1)
+        is_data = chunk[:4] == b"data"
+        if chunk_end > min(riff_end, file_size):
+            detail = "truncated PCM data" if is_data else "a RIFF chunk outside the WAV boundary"
+            raise ValueError(f"Output WAV has {detail}: {destination}")
+        if is_data and chunk_size % frame_size:
+            raise ValueError(f"Output WAV has an incomplete PCM frame: {destination}")
+        existing.seek(chunk_end)
+    if riff_end != file_size:
+        raise ValueError(f"Output WAV size does not match its RIFF declaration: {destination}")
+
+
 def write_audition(wav: Path, destination: Path, overwrite: bool) -> None:
     try:
         # Publish the finished file atomically without replacing an existing entry.
@@ -73,15 +101,9 @@ def write_audition(wav: Path, destination: Path, overwrite: bool) -> None:
     if not file_stat.S_ISREG(destination.lstat().st_mode):
         raise ValueError(f"Output must be a regular WAV file to overwrite: {destination}")
     try:
-        with destination.open("rb") as existing, wave.open(existing) as recording:
+        with destination.open("rb") as existing:
             validated = os.fstat(existing.fileno())
-            frame_size = recording.getnchannels() * recording.getsampwidth()
-            remaining = recording.getnframes()
-            while remaining:
-                frames = min(remaining, 65536)
-                if len(recording.readframes(frames)) != frames * frame_size:
-                    raise ValueError(f"Output WAV has truncated PCM data: {destination}")
-                remaining -= frames
+            validate_pcm_wav(existing, destination, validated.st_size)
     except (EOFError, wave.Error) as exc:
         raise ValueError(f"Output is not a readable PCM WAV file: {destination}") from exc
     current = destination.lstat()
@@ -119,7 +141,7 @@ def render_audition(executable: str, target: Path, *, overwrite: bool = False) -
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as temp:
         wav = Path(temp) / "audition.wav"
-        run_ffmpeg(executable, "-loglevel", "error", *inputs,
+        run_ffmpeg(executable, "-loglevel", "error", "-xerror", *inputs,
                    "-filter_complex", ";".join(filters), "-map", "[out]", "-c:a", "pcm_s16le", str(wav))
         write_audition(wav, destination, overwrite)
     print(f"Audition WAV: {target}")
