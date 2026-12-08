@@ -61,6 +61,7 @@ if (/PreToolUse/i.test(event)) {
     const prot = protectedPatterns();
     for (const f of files.map(relFromRoot)) {
       if (f.startsWith("..")) deny(`禁止修改仓库外文件：${f}`);
+      if (/^\.handoff\/[^/]+\/commit-msg\.txt$/.test(f)) continue; // 执行方可选写的提交摘要
       if (matchAny(f, prot)) deny(`${f} 是受保护文件（交接规则 / 门禁脚本 / 钩子配置），执行代理不得修改。需要改动请写进「遗留问题」。`);
       if (!matchAny(f, scope)) deny(`${f} 不在 ${id} 的「涉及」范围（docs/refactor/scope.json）。计划外问题写进「遗留问题」，不要顺手修。`);
     }
@@ -72,7 +73,7 @@ if (/PreToolUse/i.test(event)) {
     const rules = [
       [/\bgit\b.*\bpush\b/, "git push 由人执行（handoff milestone 中确认后推送）。"],
       [/\bgit\b.*\b(reset --hard|clean -\w*f|rebase|filter-branch|update-ref|tag -d|branch -D)\b/, "禁止改写或丢弃历史。回退请让人用 git restore。"],
-      [/\bgit\b.*\bcommit\b.*--amend/, "禁止 --amend，请追加新提交（TN: / TN-fix:）。"],
+      [/\bgit\b(\s+-\S+(\s+\S+)?)*\s+(commit|add|rm|mv|stash|merge|cherry-pick|revert|am|tag|switch|checkout\s+-b)\b/, "执行方不做 git 写操作（Codex 沙箱里 .git 只读）。改动留在工作区即可，handoff 会在沙箱外按约定格式代为提交；想给提交写摘要，就在 .handoff/<编号>/commit-msg.txt 写一行。"],
       [/--no-verify|--dangerously|--yolo/, "禁止绕过校验。"],
       [/\b(Set-Content|Add-Content|Out-File)\b/i, "禁止用 Set-Content/Out-File 写文件（会破坏 UTF-8），请用编辑 / 补丁工具。"],
       [/(?<![=\-2&>])>{1,2}\s*["']?[\w.\-\\/]+\.(m?js|css|html|md|json|py|txt|toml|webmanifest)\b/, "禁止用 shell 重定向写源文件，请用编辑 / 补丁工具。"],
@@ -96,11 +97,11 @@ if (/^Stop$/i.test(event)) {
   if (!changed && !commits.length) process.exit(0); // 还没动手（如开场复述），不拦
   if (!existsSync(`${ROOT}/scripts/verify.mjs`)) process.exit(0);
   const r = node(["scripts/verify.mjs", "--quick", "--task", id], { capture: true, timeoutMs: 170_000 });
-  const dirty = lines(gitTry(["status", "--porcelain"]).out);
-  const problems = [];
-  if (r.code !== 0) problems.push(`verify --quick 未通过：\n${r.out.split("\n").filter((l) => /^(FAIL|---)|^\s{2}|^[^\sA-Z]/.test(l)).slice(0, 60).join("\n")}`);
-  if (dirty.length) problems.push(`还有未提交的改动（${dirty.length} 个文件）。按 AGENTS.md §5 提交：git commit -m "${id}: <标题>"。`);
-  if (problems.length) keepGoing(`${problems.join("\n\n")}\n\n只修上面列出的问题，修完重新运行 node scripts/verify.mjs --quick 并提交，然后按 AGENTS.md §6 汇报。`);
+  // 未提交不算问题：执行方在沙箱里无法提交，由 handoff 代为提交
+  if (r.code !== 0) {
+    const fails = r.out.split("\n").filter((l) => /^(FAIL|---)|^\s{2}|^[^\sA-Z]/.test(l)).slice(0, 60).join("\n");
+    keepGoing(`verify --quick 未通过：\n${fails}\n\n只修上面列出的问题，修完重新运行 node scripts/verify.mjs --quick，然后按 AGENTS.md §6 汇报。改动留在工作区，不要 git commit。`);
+  }
   process.exit(0);
 }
 

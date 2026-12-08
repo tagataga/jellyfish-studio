@@ -3,7 +3,7 @@
 > **执行规范**
 > 1. 严格按编号执行，**每个 Task 单开一个新会话**。流程由 `node scripts/handoff.mjs` 驱动（见 `HANDOFF.md` §4）：`start TN` 之后，交互执行用 Codex 技能 `$jf-task TN`，无人值守用 `handoff exec TN`。
 > 2. 每个 Task 只改「涉及」列出的文件（机器可读版本在 `scope.json`，编辑越界会被钩子拦下，`verify.mjs` S1 再查一遍）。**允许伴随修改的例外**（不算越界）：本文件的「遗留问题」；新增或更新本 Task 对应的 `tests/*.test.mjs`；DOM 变化时同步更新 `scripts/smoke.mjs`（只能新增断言，不得删减或放宽）。计划外问题记到文末「遗留问题」，不要顺手修。
-> 3. 完成后执行 `git commit -m "TN: <标题>"`。**进度表由 handoff 维护**（进行中 → 待审查 → 已验收 / 待人工），执行代理不要改。
+> 3. 执行代理不做 git 写操作，改动留在工作区，由 handoff 代为提交（`TN:` / `TN-fix:`）。**进度表由 handoff 维护**（进行中 → 待审查 → 已验收 / 待人工），执行代理不要改。
 > 4. **放行规则**（由 `handoff finish` 自动判定）
 >    - **自动化验收** = `node scripts/verify.mjs` 全部通过（红线自检 + `node --check` + `node --test` + 范围 / 测试不减 / 编码 + smoke 与探针），由 handoff 在沙箱外运行，不采信执行方自述。
 >    - **中间 Task**（T2–T4、T6、T8–T10）：自动化验收全绿，且自动审查（`jf-review`，只读会话）无严重问题 → 「已验收」，直接进入下一个 Task。一般问题自动记入「遗留问题」。

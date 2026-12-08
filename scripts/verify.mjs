@@ -125,14 +125,27 @@ const changed = [
   ]),
 ].sort();
 {
+  // 只由 chore(handoff) 提交改过的文件（进度表、人工更新交接门禁）不算执行方越界；执行方不能用这个前缀提交（钩子拦截）
+  const choreOnly = new Set();
+  {
+    const chore = new Set();
+    const other = new Set();
+    for (const block of gitTry(["log", "--format=%x01%s", "--name-only", "--no-renames", `${base}..HEAD`]).out.split("\x01").slice(1)) {
+      const [subject, ...files] = block.split("\n");
+      for (const f of files.map((s) => s.trim()).filter(Boolean)) (subject.startsWith("chore(handoff)") ? chore : other).add(f);
+    }
+    const dirty = new Set([...lines(gitTry(["diff", "--name-only", "HEAD"]).out), ...lines(gitTry(["ls-files", "-o", "--exclude-standard"]).out)]);
+    for (const f of chore) if (!other.has(f) && !dirty.has(f)) choreOnly.add(f);
+  }
+  const mine = changed.filter((f) => !choreOnly.has(f));
   const patterns = [...scopePatterns(id), ...allow];
   const prot = protectedPatterns();
-  const out = changed.filter((f) => !matchAny(f, patterns));
-  const hitProt = changed.filter((f) => matchAny(f, prot) && !matchAny(f, allow));
+  const out = mine.filter((f) => !matchAny(f, patterns));
+  const hitProt = mine.filter((f) => matchAny(f, prot) && !matchAny(f, allow));
   const msg = [];
   if (out.length) msg.push(`「涉及」与例外以外的文件：\n  ${out.join("\n  ")}`);
   if (hitProt.length) msg.push(`受保护文件被改：\n  ${hitProt.join("\n  ")}`);
-  add("S1", `只改「涉及」文件（${changed.length} 个改动）`, msg.length ? fail(msg.join("\n")) : pass(changed.join(", ").slice(0, 300)));
+  add("S1", `只改「涉及」文件（${mine.length} 个改动）`, msg.length ? fail(msg.join("\n")) : pass(mine.join(", ").slice(0, 300)));
 }
 
 // ---------- 6. 编码与换行 ----------

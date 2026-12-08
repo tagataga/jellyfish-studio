@@ -55,18 +55,21 @@ docs/refactor/  # HANDOFF TASKS_REFACTOR UI_HANDOFF UI_RULES SECOND_REVIEW（只
 ## 5. 工作方式
 - 重构按 `TASKS_REFACTOR.md` 单 Task 推进，视觉按 `UI_HANDOFF.md` §七 单步推进；一次会话只做一个 Task 或一步。开场用技能：Codex 输入 `$jf-task TN`，Antigravity 输入 `/jf-ui-step UN`，修复用 `jf-fix`。
 - 只改该 Task「涉及」列出的文件（机器可读版本在 `docs/refactor/scope.json`，编辑越界会被钩子拦下）。**允许伴随修改、不算越界**：对应文档的「遗留问题」（视觉阶段还有「设计决定记录」）；本 Task 的 `tests/*.test.mjs`；DOM 变化时 `scripts/smoke.mjs`（只能新增断言，不得删减或放宽）。
-- **进度表由 `scripts/handoff.mjs` 维护，执行代理不要改**。完成后只需 `git commit -m "TN: <标题>"`（视觉用 `UN:`，分次用 `TN-partK:`，修复用 `TN-fix:`）。放行规则见 `TASKS_REFACTOR.md` 执行规范第 4 条与 `UI_HANDOFF.md` §七，由 handoff 按自动化结果与审查结果判定。
+- **进度表由 `scripts/handoff.mjs` 维护，执行代理不要改**。**执行代理不做任何 git 写操作**（`add`、`commit`、`stash` 等；Codex 沙箱里 `.git` 只读，钩子也会拦截）：改动留在工作区，由 handoff 在沙箱外代为提交（`TN:` / `UN:` / `TN-partK:` / `TN-fix:`）。想给提交写摘要，就在 `.handoff/<编号>/commit-msg.txt` 写一行（可选）。放行规则见 `TASKS_REFACTOR.md` 执行规范第 4 条与 `UI_HANDOFF.md` §七，由 handoff 按自动化结果与审查结果判定。
+- **完成定义**：本步骤的每条操作都落实了，并且 `node scripts/verify.mjs --quick` 通过。做到这里就汇报、结束，不再自我审查或「再加固一轮」；审查由 handoff 另找审查方做。
+- **不写防御代码**：对契约保证不会出现的状态，不加 try/catch、空值检查、回退路径或兼容层；只有红线与 Task 明确要求的地方才做特性检测或兜底（如红线 10、11）。错误让它按原样抛出或非 0 退出，比静默吞掉更好。
+- **威胁模型**：`scripts/` 下的构建、检查、探针脚本由开发者在自己电脑上单人、手动、顺序运行。不处理并发进程与竞态（含 TOCTOU）、符号链接 / 硬链接攻击、恶意输入文件、exFAT / 网络盘等非常见文件系统、权限异常；脚本只需正常输入下结果正确、出错时非 0 退出并打印原因、可重复运行。`web/` 只处理正常用户操作和文档点名的平台差异（iOS Safari、移动端、多指触控）。审查方提出超出这个范围的问题，会被降为建议。
 
 ## 6. 执行代理须知
 - 开工先读本文件与当前 Task 全文。`SECOND_REVIEW.md` 只按 Task 中引用的「SR §x」查阅对应小节，不要通读。
 - 不要读取或检索：`web/vendor/**`、`web/assets/**`（二进制）、`node_modules/`。
 - 改文件只用编辑 / 补丁工具；禁止用 shell 重定向、`Set-Content`、`Out-File` 写文件（会破坏 UTF-8 中文）。保持 LF，不做全文件格式化，不重排未改动的代码。
 - 不要运行 `/init`，不要改写 `AGENTS.md`、`UI_RULES.md`、`docs/refactor/scope.json` 和第 2 节列出的门禁脚本与钩子配置（钩子会拦截）。
-- 不要 `git push`、`--amend`、`reset --hard` 等改写历史的操作；推送与资产下载由 handoff 在沙箱外执行。
+- 不要 `git push`、`commit`、`--amend`、`reset --hard` 等写入或改写历史的操作；提交、推送与资产下载由 handoff 在沙箱外执行。只读的 `git status`、`git diff`、`git log` 可以用。
 - 如实汇报：「已自动验证」写明命令与结果；真机、听感、真实触控、iOS 列为「待人工」。没跑过的项禁止写成通过。handoff 会在沙箱外重跑全部检查，并把你的汇报与实际结果一起交给审查方比对。
 - 收尾输出：开场复述（5 行内）、改动文件清单（`git diff --name-only` 对基线）、§7 结果、待人工项、新增遗留问题；修改了 smoke 时单独说明改了哪些断言。
 
-## 7. 自动化验收（commit 前在仓库根运行）
+## 7. 自动化验收（结束前在仓库根运行）
 ```bash
 node scripts/verify.mjs --quick     # 沙箱内自检：红线 grep、node --check、node --test、范围、测试不减、编码、提交格式
 node scripts/verify.mjs             # 完整版：再加 smoke 与探针（需要本地端口与浏览器；沙箱拦截时交给 handoff 跑）

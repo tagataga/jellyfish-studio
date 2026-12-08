@@ -5,7 +5,8 @@
 //   node scripts/handoff.mjs status                       进度与下一步
 //   node scripts/handoff.mjs start <ID>                   门禁检查 → 进行中 → 基线标签 → 改动前截图 → 打印开场方式
 //   node scripts/handoff.mjs exec <ID> [--ops 1,7]        无人值守执行（T：codex exec；U：agy -p，实验性）
-//   node scripts/handoff.mjs finish <ID>                  完整验收 → diff 与审查包 → 自动审查 → 放行或生成修复清单
+//   node scripts/handoff.mjs finish <ID> [--fresh-review] 完整验收 → diff 与审查包 → 自动审查 → 放行或生成修复清单
+//                                                         （第二轮起只审上一轮问题与修复 diff；--fresh-review 强制从头审）
 //   node scripts/handoff.mjs fix <ID> [--exec] [--milestone M2]   按修复清单修复
 //   node scripts/handoff.mjs accept <ID> [--force "理由"] 手动放行（通常由 finish 自动完成）
 //   node scripts/handoff.mjs milestone <M1..M4> [--url <preview>] [--only-failed]   里程碑：先跑自动项，再逐条问人工项
@@ -13,7 +14,7 @@
 //   node scripts/handoff.mjs run [--until <ID>] [--max-fix 2]      连续推进，遇到里程碑 / 失败 / 视觉阶段时停下
 //
 // 通用选项：--executor codex|agy  --reviewer codex|agy  --model <名>  --effort low|medium|high  --browsers chromium,firefox,webkit
-import { existsSync, readFileSync, statSync, writeFileSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -66,6 +67,36 @@ const readJson = (p) => {
     return null;
   }
 };
+// ---------------- 代执行方提交 ----------------
+// Codex 的 workspace-write 沙箱里 .git 只读，执行方无法 git add / commit。
+// 执行方只把改动留在工作区；handoff 在沙箱外按约定格式代为提交（exec / fix --exec 结束后，以及 finish 开头）。
+function stepTitle(step) {
+  const sec = taskSection(step.id);
+  if (step.phase === "refactor") return (sec.split("\n")[0] ?? "").replace(/^## \S+\s*/, "").split(/[（(·]/)[0].trim() || "执行";
+  return (sec.split("\n")[1] ?? "").split("|")[2]?.trim() || "执行";
+}
+function workMessage(id) {
+  const step = stepOf(id);
+  const st = loadState();
+  const base = resolveBase(id);
+  const noteFile = path.join(stepDir(id), "commit-msg.txt");
+  const note = existsSync(noteFile) ? lines(readFileSync(noteFile, "utf8"))[0]?.trim().slice(0, 80) : "";
+  rmSync(noteFile, { force: true });
+  if (!lastTaskCommit(base)) return `${step.id}: ${note || stepTitle(step)}`;
+  const n = lines(gitTry(["log", "--format=%s", `${base}..HEAD`]).out).filter((s) => s.startsWith(`${step.id}-fix:`)).length + 1;
+  const what = st.current?.mode === "milestone-fix" ? `${st.current.milestone} 失败项修复` : `第 ${n} 轮修复`;
+  return `${step.id}-fix: ${note || what}`;
+}
+function commitWork(id, message = null) {
+  if (isClean()) return null;
+  git(["add", "-A"]);
+  if (gitTry(["diff", "--cached", "--quiet"]).code === 0) return null;
+  const msg = message ?? workMessage(id);
+  git(["commit", "-q", "-m", msg]);
+  say(`已代执行方提交：${revParse("HEAD").slice(0, 8)} ${msg}`);
+  return msg;
+}
+
 const skillBody = (name) => readText(`.agents/skills/${name}/SKILL.md`).replace(/^---[\s\S]*?---\n/, "").trim();
 const executorOf = (step) => opts.executor ?? (step.phase === "ui" ? "agy" : "codex");
 
@@ -107,7 +138,7 @@ async function doctor() {
   const missing = files.filter((f) => !existsSync(abs(f)));
   check("交接文件齐全", !missing.length, missing.join(", "), "重新运行 handoff\\setup.ps1");
   const gi = existsSync(abs(".gitignore")) ? readText(".gitignore") : "";
-  check(".gitignore 含 node_modules/ 与 .handoff/", /^node_modules\/?$/m.test(gi) && /^\.handoff\/?$/m.test(gi), "", "在 .gitignore 末尾加这两行");
+  check(".gitignore 含 node_modules/、.handoff/、__pycache__/", /^node_modules\/?$/m.test(gi) && /^\.handoff\/?$/m.test(gi) && /^__pycache__\/?$/m.test(gi), "", "在 .gitignore 末尾加这三行（或运行 handoff\\update.ps1）");
   const prog = readProgress();
   if (prog.get("T1")?.status === STATUS.todo) {
     const at = (f, from, to) => (existsSync(abs(f)) ? readText(f).split("\n").slice(from - 1, to).join("\n") : "");
@@ -198,14 +229,14 @@ function start(id) {
     say(`交互（推荐）：在 Antigravity 中打开仓库根，输入  /jf-ui-step ${id}`);
     say(`无人值守（实验性）：node scripts/handoff.mjs exec ${id} --executor agy`);
   }
-  say(`执行方提交后：node scripts/handoff.mjs finish ${id}`);
+  say(`执行方结束后（改动留在工作区即可，handoff 会代为提交）：node scripts/handoff.mjs finish ${id}`);
 }
 
 // ---------------- exec / fix（无人值守执行方） ----------------
-function runExecutor(id, { skill, extra = "", outName }) {
+function runExecutor(id, { skill, extra = "", outName, effort: effortDefault }) {
   const step = stepOf(id);
   const ex = executorOf(step);
-  const effort = opts.effort ?? step.effort;
+  const effort = opts.effort ?? effortDefault ?? step.effort;
   const dir = stepDir(id);
   const outFile = path.join(dir, outName);
   const prompt = `${extra}\n这是非交互运行：不要等待确认。下面是技能 ${skill}（.agents/skills/${skill}/SKILL.md）的全文，照做。\n\n${skillBody(skill)}`;
@@ -224,7 +255,7 @@ function runExecutor(id, { skill, extra = "", outName }) {
     writeFileSync(outFile, r.out, "utf8");
     say(lines(r.out).slice(-30).join("\n"));
   }
-  if (r.code !== 0) die(`执行方退出码 ${r.code}。额度不足或中断时，稍后重跑同一命令；会话记录见 ${rel(dir)}。`);
+  if (r.code !== 0) die(`执行方退出码 ${r.code}。额度不足或中断时，稍后重跑同一命令；会话记录见 ${rel(dir)}。改动仍在工作区，未提交。`);
   say(`\n执行方汇报：${rel(outFile)}`);
 }
 
@@ -235,9 +266,11 @@ function execStep(id) {
   const ops = opts.ops && opts.ops !== true ? String(opts.ops) : "";
   runExecutor(step.id, {
     skill: step.phase === "ui" ? "jf-ui-step" : "jf-task",
-    extra: `执行 ${step.id}${ops ? `，本次只做操作 ${ops}，提交信息用 "${step.id}-partK: <摘要>"` : ""}。`,
+    extra: `执行 ${step.id}${ops ? `，本次只做操作 ${ops}` : ""}。`,
     outName: ops ? `executor-ops-${ops.replace(/[^\w-]/g, "_")}.md` : "executor.md",
   });
+  if (ops) commitWork(step.id, `${step.id}-part${(st.current.opsDone ?? []).length + 1}: 操作 ${ops}`);
+  else commitWork(step.id);
   if (ops) {
     st.current.opsDone = [...(st.current.opsDone ?? []), ops];
     saveState(st);
@@ -258,14 +291,16 @@ function fix(id) {
   const req = path.join(stepDir(id), "fix-request.md");
   if (!existsSync(req)) die(`没有修复清单 ${rel(req)}。先运行 finish ${id} 或 milestone。`);
   if (!opts.exec) {
-    say(`交互修复：在 ${step.phase === "ui" ? "Antigravity" : "codex"} 中输入  ${step.phase === "ui" ? "/" : "$"}jf-fix ${id}`);
+    say(`交互修复：在 ${step.phase === "ui" ? "Antigravity" : "codex（推理强度 medium 即可）"} 中输入  ${step.phase === "ui" ? "/" : "$"}jf-fix ${id}`);
     say(`无人值守：node scripts/handoff.mjs fix ${id} --exec`);
     say(`修完后：node scripts/handoff.mjs finish ${id}`);
     return;
   }
   st.current.fixRounds = (st.current.fixRounds ?? 0) + 1;
   saveState(st);
-  runExecutor(id, { skill: "jf-fix", extra: `修复 ${id}。问题清单在 ${rel(req)}，全文如下：\n\n${readFileSync(req, "utf8")}`, outName: `fix-${st.current.fixRounds}.md` });
+  // 修复只针对清单里的几条问题，不需要高推理强度；高强度反而容易顺带加固、扩大改动
+  runExecutor(id, { skill: "jf-fix", extra: `修复 ${id}。问题清单在 ${rel(req)}，全文如下：\n\n${readFileSync(req, "utf8")}`, outName: `fix-${st.current.fixRounds}.md`, effort: "medium" });
+  commitWork(id);
 }
 
 // ---------------- finish ----------------
@@ -292,10 +327,56 @@ function buildAssets(dir) {
   return results;
 }
 
-function buildBundle(id, base, dir, verify) {
+// 交接门禁与钩子配置：执行代理改不了（钩子 + S1），只会由 chore(handoff) 提交更新，不进审查 diff
+const DIFF_EXCLUDES = [
+  "web/assets", "package-lock.json", ".agents", ".codex", "AGENTS.md", "scripts/verify.mjs", "scripts/handoff.mjs",
+  "scripts/agent-guard.mjs", "scripts/lib", "docs/refactor/scope.json", "docs/refactor/review.schema.json",
+].map((p) => `:(exclude)${p}`);
+
+// ---------------- 审查轮次 ----------------
+// 第二轮起审查方只看「上一轮的严重问题是否解决」与「本轮修复 diff 是否引入倒退」，
+// 既有代码里的新发现最多记一般，避免每轮换一个审查方挑出一批新问题、修复永不收敛。
+const NO_TRIGGER = /^\s*(无|none|n\/a|不适用|-|—)?\s*$|^\s*无[（(，,。]/i;
+const blockingOf = (review) => [
+  ...(review?.previous ?? []).filter((p) => !p.resolved).map((p) => ({ kind: "上一轮未解决", detail: p.detail, note: p.note })),
+  ...(review?.issues ?? []).filter((i) => i.severity === "严重").map((i) => ({ kind: "严重", ...i })),
+];
+function previousReview(id, dir, base) {
+  const f = path.join(dir, "review.json");
+  const review = readJson(f);
+  if (!review || !Array.isArray(review.issues)) return null;
+  let head = review._head ?? "";
+  if (!head) {
+    // 旧版 handoff 写的审查结果没有记录 HEAD：取审查时间之前的最后一个提交
+    const t = Math.floor(statSync(f).mtimeMs / 1000);
+    head = gitTry(["rev-list", "-1", `--before=${t}`, "HEAD"]).out.trim();
+  }
+  if (!head) return null;
+  if (gitTry(["merge-base", "--is-ancestor", head, "HEAD"]).code !== 0) return null;
+  if (gitTry(["merge-base", "--is-ancestor", base, head]).code !== 0) return null; // 不是本次基线之后的审查
+  return { review, head, round: review._round ?? 1 };
+}
+function normalizeReview(review, prev) {
+  review.previous ??= [];
+  for (const i of review.issues) {
+    i.origin ??= prev ? "既有代码" : "首轮";
+    if (i.severity !== "严重") continue;
+    const noTrigger = NO_TRIGGER.test(i.trigger ?? "");
+    if (noTrigger || (prev && i.origin === "既有代码")) {
+      i.severity = "一般";
+      i.downgraded = noTrigger ? "无触发条件" : "修复轮中的既有代码问题";
+    }
+  }
+  review.verdict = blockingOf(review).length ? "fix_required" : "pass";
+  return review;
+}
+
+function buildBundle(id, base, dir, verify, prev = null) {
   const step = stepOf(id);
   const diffFile = path.join(dir, `${id}.diff`);
-  gitTry(["diff", "--no-renames", "-D", base, "HEAD", `--output=${diffFile}`, "--", ".", ":(exclude)web/assets", ":(exclude)package-lock.json"]);
+  gitTry(["diff", "--no-renames", "-D", base, "HEAD", `--output=${diffFile}`, "--", ".", ...DIFF_EXCLUDES]);
+  const fixDiffFile = path.join(dir, `${id}.fix.diff`);
+  if (prev) gitTry(["diff", "--no-renames", "-D", prev.head, "HEAD", `--output=${fixDiffFile}`, "--", ".", ...DIFF_EXCLUDES]);
   const assetStat = gitTry(["diff", "--stat", base, "HEAD", "--", "web/assets"]).out.trim();
   const commits = gitTry(["log", "--format=%h %s", `${base}..HEAD`]).out.trim();
   const files = gitTry(["diff", "--name-status", "--no-renames", base, "HEAD"]).out.trim();
@@ -315,17 +396,29 @@ function buildBundle(id, base, dir, verify) {
     `## 改动文件\n\n\`\`\`\n${files}\n\`\`\`${assetStat ? `\n\n资产（二进制，只列统计）：\n\`\`\`\n${assetStat}\n\`\`\`` : ""}`,
     `## 执行方汇报\n\n${executorReports.join("\n\n") || "（交互模式执行，未捕获汇报）"}`,
     shots.length ? `## 截图\n\n${shots.join("\n")}` : "",
-    `## diff（已省略删除文件的内容与 web/assets）\n\n${diff.length > LIMIT ? `（diff 共 ${diff.length} 字符，以下截断；完整内容在 ${rel(diffFile)}，可以只读打开）\n\n` : ""}\`\`\`diff\n${diff.slice(0, LIMIT)}\n\`\`\``,
-  ].filter(Boolean);
+  ];
+  if (prev) {
+    const fixDiff = existsSync(fixDiffFile) ? readFileSync(fixDiffFile, "utf8") : "";
+    const prevBlocking = blockingOf(prev.review);
+    const fixCommits = gitTry(["log", "--format=%h %s", `${prev.head}..HEAD`]).out.trim();
+    parts.push(
+      `## 上一轮审查（第 ${prev.round} 轮，审查时 HEAD ${prev.head.slice(0, 8)}）\n\n这是第 ${prev.round + 1} 轮审查，按技能「修复轮」一节的规则审查。上一轮阻止放行的问题：\n\n${prevBlocking.map((b, k) => `${k + 1}. [${b.kind}${b.category ? `·${b.category}` : ""}] ${b.file ? `${b.file}：` : ""}${b.detail}${b.trigger ? `\n   - 触发条件：${b.trigger}` : ""}`).join("\n") || "（无）"}`,
+      `## 本轮修复提交\n\n\`\`\`\n${fixCommits || "（无）"}\n\`\`\``,
+      `## 本轮修复 diff（${prev.head.slice(0, 8)} → HEAD）\n\n${fixDiff.length > LIMIT ? `（共 ${fixDiff.length} 字符，以下截断；完整内容在 ${rel(fixDiffFile)}）\n\n` : ""}\`\`\`diff\n${fixDiff.slice(0, LIMIT)}\n\`\`\`\n\n整个步骤的完整 diff 在 ${rel(diffFile)}（${diff.length} 字符），只在需要上下文时只读打开。`,
+    );
+  } else {
+    parts.push(`## diff（已省略删除文件的内容、web/assets 与交接门禁文件）\n\n${diff.length > LIMIT ? `（diff 共 ${diff.length} 字符，以下截断；完整内容在 ${rel(diffFile)}，可以只读打开）\n\n` : ""}\`\`\`diff\n${diff.slice(0, LIMIT)}\n\`\`\``);
+  }
+  const filled = parts.filter(Boolean);
   const bundle = path.join(dir, "bundle.md");
-  writeFileSync(bundle, parts.join("\n\n"), "utf8");
+  writeFileSync(bundle, filled.join("\n\n"), "utf8");
   return bundle;
 }
 
-function runReview(id, dir, bundlePath) {
-  const step = stepOf(id);
+function runReview(id, dir, bundlePath, prev = null) {
   const reviewer = opts.reviewer ?? "codex";
-  const out = path.join(dir, "review.json");
+  const out = path.join(dir, "review.raw.json");
+  rmSync(out, { force: true });
   const prompt = `${skillBody("jf-review")}\n\n---\n\n${readFileSync(bundlePath, "utf8")}`;
   say(`自动审查（${reviewer}，只读）…`);
   let ok = false;
@@ -348,9 +441,22 @@ function runReview(id, dir, bundlePath) {
     const r = runCmd("codex", ["exec", "--sandbox", "read-only", "--ephemeral", "--output-schema", "docs/refactor/review.schema.json", "-o", out, "-"], { input: prompt, capture: true });
     if (r.code !== 0) die(`审查方退出码 ${r.code}：${lines(r.err).slice(-5).join(" / ")}`);
   }
-  const review = readJson(out);
-  if (!review || !Array.isArray(review.issues)) die(`审查结果无法解析：${rel(out)}`);
-  const md = [`# ${id} 审查结果（${reviewer}）`, `结论：${review.verdict}`, review.summary, ...review.issues.map((i) => `- **${i.severity}** [${i.category}] ${i.file}：${i.detail}\n  - 修复方向：${i.fix}`)].join("\n\n");
+  const raw = readJson(out);
+  if (!raw || !Array.isArray(raw.issues)) die(`审查结果无法解析：${rel(out)}`);
+  const review = normalizeReview(raw, prev);
+  review._round = (prev?.round ?? 0) + 1;
+  review._head = revParse("HEAD");
+  review._reviewer = reviewer;
+  const final = path.join(dir, "review.json");
+  if (existsSync(final)) copyFileSync(final, path.join(dir, `review-${prev?.round ?? "old"}.json`));
+  writeFileSync(final, JSON.stringify(review, null, 2), "utf8");
+  const md = [
+    `# ${id} 审查结果（${reviewer}，第 ${review._round} 轮）`,
+    `结论：${review.verdict}`,
+    review.summary,
+    ...(review.previous.length ? ["## 上一轮问题", ...review.previous.map((p) => `- ${p.resolved ? "已解决" : "**未解决**"}：${p.detail}${p.note ? `（${p.note}）` : ""}`), "## 本轮"] : []),
+    ...review.issues.map((i) => `- **${i.severity}**${i.downgraded ? `（由严重降级：${i.downgraded}）` : ""} [${i.category}·${i.origin}] ${i.file}：${i.detail}\n  - 触发条件：${i.trigger || "无"}\n  - 修复方向：${i.fix}`),
+  ].join("\n\n");
   writeFileSync(path.join(dir, "review.md"), md, "utf8");
   say(md);
   return review;
@@ -360,10 +466,20 @@ function writeFixRequest(id, { verify, review, milestone } = {}) {
   const dir = stepDir(id);
   const must = [];
   if (verify) for (const r of verify.results.filter((r) => r.status === "FAIL")) must.push(`- [自动化 ${r.key}] ${r.label}\n\n  \`\`\`\n${r.detail.split("\n").slice(0, 60).join("\n")}\n  \`\`\``);
-  if (review) for (const i of review.issues.filter((i) => i.severity === "严重")) must.push(`- [审查·严重·${i.category}] ${i.file}：${i.detail}\n  - 修复方向：${i.fix}`);
+  if (review) {
+    for (const b of blockingOf(review)) {
+      if (b.kind === "上一轮未解决") must.push(`- [审查·上一轮未解决] ${b.detail}${b.note ? `\n  - 审查方说明：${b.note}` : ""}`);
+      else must.push(`- [审查·严重·${b.category}] ${b.file}：${b.detail}\n  - 触发条件：${b.trigger}\n  - 修复方向：${b.fix}`);
+    }
+  }
   if (milestone) for (const m of milestone) must.push(`- [里程碑 ${m.ms}·${m.auto ? "自动项" : "真机"}] ${m.text}\n  - ${m.auto ? "输出" : "现象"}：${m.note || "（未填写）"}`);
-  const general = review ? review.issues.filter((i) => i.severity === "一般").map((i) => `- ${i.file}：${i.detail}（${i.fix}）`) : [];
-  const text = [`# ${id} 修复清单（handoff ${today()} 生成）`, `## 必须修\n\n${must.join("\n\n") || "（无）"}`, general.length ? `## 一般问题（仅供参考；与上面无关的不要修，放行时会自动记入遗留问题）\n\n${general.join("\n")}` : ""].filter(Boolean).join("\n\n");
+  const nGeneral = review ? review.issues.filter((i) => i.severity !== "严重").length : 0;
+  const text = [
+    `# ${id} 修复清单（handoff ${today()} 生成）`,
+    "只修下面列出的问题，每条用最小改动修到触发条件不再出现即可；不要顺带加固其他代码，不要为威胁模型以外的情况（见 AGENTS.md §5）加防御。修完下一轮审查只看这些问题是否解决、修复有没有引入倒退。",
+    `## 必须修\n\n${must.join("\n\n") || "（无）"}`,
+    nGeneral ? `另有 ${nGeneral} 条一般 / 建议问题，放行时会自动记入遗留问题，**本轮不要处理**。` : "",
+  ].filter(Boolean).join("\n\n");
   writeFileSync(path.join(dir, "fix-request.md"), text, "utf8");
   return path.join(dir, "fix-request.md");
 }
@@ -378,7 +494,8 @@ function finish(id) {
     saveState(st);
   }
   const base = resolveBase(id);
-  if (!lastTaskCommit(base)) die(`基线 ${base.slice(0, 8)} 之后没有 ${id} 的提交。执行方完成并提交后再运行 finish。`);
+  commitWork(id); // 交互会话里执行方无法提交（沙箱 .git 只读），这里代为提交
+  if (!lastTaskCommit(base)) die(`基线 ${base.slice(0, 8)} 之后 ${id} 没有任何改动。执行方完成后再运行 finish。`);
   const dir = stepDir(id);
   const extra = id === "T1" && !opts["skip-assets"] ? buildAssets(dir) : []; // 含 M1 失败后的修复：脚本改了就要重新生成资产
   hr(`${id} 完整验收`);
@@ -390,8 +507,9 @@ function finish(id) {
   verify.results.push(...extra);
   verify.ok = verify.ok && extra.every((r) => r.status !== "FAIL");
   writeFileSync(vjson, JSON.stringify(verify, null, 2), "utf8");
-  const bundle = buildBundle(id, base, dir, verify);
-  say(`\n审查包：${rel(bundle)}`);
+  const prev = opts["fresh-review"] ? null : previousReview(id, dir, base);
+  const bundle = buildBundle(id, base, dir, verify, prev);
+  say(`\n审查包：${rel(bundle)}${prev ? `（修复轮：第 ${prev.round + 1} 轮审查，只看上一轮问题与本轮修复 diff）` : ""}`);
   if (verify.ok && st.current.mode !== "milestone-fix") {
     setProgress(id, { status: STATUS.review, commit: lastTaskCommit(base) });
     commitDocs(`chore(handoff): ${id} 待审查`);
@@ -403,10 +521,18 @@ function finish(id) {
   }
   let review = null;
   if (opts["skip-review"]) say(`\n已跳过自动审查。人工审查 ${rel(bundle)} 后：node scripts/handoff.mjs accept ${id}`);
-  else review = runReview(id, dir, bundle);
-  if (review?.issues.some((i) => i.severity === "严重")) {
+  else review = runReview(id, dir, bundle, prev);
+  if (review && blockingOf(review).length) {
     const req = writeFixRequest(id, { verify, review });
-    say(`\n审查发现严重问题。修复清单：${rel(req)}\n→ node scripts/handoff.mjs fix ${id} --exec`);
+    say(`\n审查发现严重问题。修复清单：${rel(req)}`);
+    const maxRounds = 1 + Number(opts["max-fix"] ?? 2);
+    if (review._round >= maxRounds) {
+      say(`已经审查 ${review._round} 轮仍未放行。不要再让执行方接着修，先由人看 ${rel(path.join(dir, "review.md"))}：`);
+      say(`  问题确实要修 → node scripts/handoff.mjs fix ${id} --exec`);
+      say(`  问题不成立或可以留到以后 → node scripts/handoff.mjs accept ${id} --force "理由"（理由会记入遗留问题）`);
+      return "stuck";
+    }
+    say(`→ node scripts/handoff.mjs fix ${id} --exec   （或交互：${step.phase === "ui" ? "/" : "$"}jf-fix ${id}）`);
     return "fix";
   }
   if (opts["skip-review"]) return "manual-review";
@@ -424,10 +550,12 @@ function accept(id) {
   const force = typeof opts.force === "string" ? opts.force : null;
   if (!force) {
     if (!verify?.ok) die(`${id} 自动化验收未通过（${rel(path.join(dir, "verify.json"))}）。确需放行请加 --force "理由"。`);
-    if (review?.issues?.some((i) => i.severity === "严重")) die(`${id} 审查有严重问题。确需放行请加 --force "理由"。`);
+    if (blockingOf(review).length) die(`${id} 审查有严重问题。确需放行请加 --force "理由"。`);
   }
   const base = resolveBase(id);
-  const legacy = (review?.issues ?? []).filter((i) => i.severity !== "严重").map((i) => `[${id} 审查·${i.severity}] ${i.file}：${i.detail}（${i.fix}）`);
+  const legacy = (review?.issues ?? []).filter((i) => i.severity !== "严重").map((i) => `[${id} 审查·${i.severity}${i.downgraded ? `（${i.downgraded}，由严重降级）` : ""}] ${i.file}：${i.detail}（${i.fix}）`);
+  legacy.push(...(review?.previous ?? []).filter((p) => p.resolved && /不成立/.test(p.note ?? "")).map((p) => `[${id} 审查·按威胁模型不修] ${p.detail}`));
+  if (force) legacy.push(...blockingOf(review).map((b) => `[${id} 强制放行时未修的审查问题] ${b.file ? `${b.file}：` : ""}${b.detail}`));
   if (force) legacy.push(`[${id} 强制放行 ${today()}] ${force}`);
   appendLegacyIssues(id, legacy);
   const milestoneFix = st.current?.mode === "milestone-fix";

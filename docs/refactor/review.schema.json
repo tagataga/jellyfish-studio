@@ -1,21 +1,36 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["verdict", "summary", "issues"],
+  "required": ["verdict", "summary", "previous", "issues"],
   "properties": {
     "verdict": { "type": "string", "enum": ["pass", "fix_required"] },
     "summary": { "type": "string" },
+    "previous": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["detail", "resolved", "note"],
+        "properties": {
+          "detail": { "type": "string" },
+          "resolved": { "type": "boolean" },
+          "note": { "type": "string" }
+        }
+      }
+    },
     "issues": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["severity", "category", "file", "detail", "fix"],
+        "required": ["severity", "category", "origin", "file", "detail", "trigger", "fix"],
         "properties": {
           "severity": { "type": "string", "enum": ["严重", "一般", "建议"] },
           "category": { "type": "string", "enum": ["越界", "测试放宽", "操作遗漏", "红线", "触控音频iOS", "汇报可信度", "其他"] },
+          "origin": { "type": "string", "enum": ["首轮", "本轮修复引入", "既有代码"] },
           "file": { "type": "string" },
           "detail": { "type": "string" },
+          "trigger": { "type": "string" },
           "fix": { "type": "string" }
         }
       }

@@ -3,7 +3,7 @@
 > **前置门禁**：`TASKS_REFACTOR.md` 的 T1–T11 全部验收通过后，才能开始视觉翻新。
 > **核心原则**：视觉可以整体换新，但触控延迟、一指双键精度、半踏板手感、零爆音，以及 iPhone/iPad Safari 稳定性不得出现任何回退。
 > **UI 工作的可改范围**：`web/css/*`、`web/index.html`，以及 `web/js/ui/*` 中纯渲染相关的代码。新增或删除静态文件时，只允许同步修改 `web/sw.js` 的 `REL_ASSETS` 与 buildId。`web/js/core/*` 只读。
-> **执行方式**：`node scripts/handoff.mjs start UN` 后，在 Antigravity 中选用内置 Claude Sonnet（需 Google AI Pro / Ultra；没有时用默认 Gemini 模型），输入 `/jf-ui-step UN`，按 §七 的 U1–U7 单步推进，一次会话一步；执行规则见同目录 `UI_RULES.md`（技能会要求显式读取）。提交后 `handoff finish UN` 自动截图、验收与审查。
+> **执行方式**：`node scripts/handoff.mjs start UN` 后，在 Antigravity 中选用内置 Claude Sonnet（需 Google AI Pro / Ultra；没有时用默认 Gemini 模型），输入 `/jf-ui-step UN`，按 §七 的 U1–U7 单步推进，一次会话一步；执行规则见同目录 `UI_RULES.md`（技能会要求显式读取）。执行方结束后 `handoff finish UN` 代为提交，并自动截图、验收与审查。
 
 ---
 
@@ -201,7 +201,7 @@
 
 ## 七、执行拆分（U1–U7）
 
-> 每步单开一个会话，完成后 `git commit -m "UN: <标题>"`。本节进度表由 `scripts/handoff.mjs` 维护，执行代理不要改。
+> 每步单开一个会话，改动留在工作区，由 handoff 代为提交 `UN: <标题>`。本节进度表由 `scripts/handoff.mjs` 维护，执行代理不要改。
 > **放行规则**（由 `handoff finish UN` 自动判定）
 > - **U1–U6**：`node scripts/verify.mjs` 全部通过（红线自检 + `node --check` + `node --test` + smoke + `ui-budget.mjs` 的 §4.11 预算 + B1 新增 CSS ≤40KB / 不新增图片），且自动审查（Codex 只读会话，与执行方不同模型）无严重问题 → 「已验收」，直接进入下一步。改动前后截图（1280×800 与 915×412）由 handoff 自动生成在 `.handoff/UN/screens/`，随审查包交审查方比对。表中「验收重点」里涉及真机、听感、触控的部分归入 U7。
 > - **U7 是里程碑 M4**：`handoff milestone M4` 先跑三种浏览器的 smoke 与预算探针，再按 §六 逐条在真机上确认，全部通过后才「已验收」。

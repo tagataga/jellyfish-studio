@@ -21,7 +21,7 @@
 
 ## 4. 每步验收与收尾
 - **截图对比**：改动前截图由 `handoff start UN` 生成在 `.handoff/UN/screens/before/`，改动后截图由 `handoff finish UN` 生成在 `after/`（都是 1280×800 与 915×412）。修改过程中可以用内置浏览器预览（`node scripts/handoff.mjs serve` 起本地服务）自查效果，不需要另存截图。
-- **自动化**：提交前跑 `node scripts/verify.mjs --quick` 到全部通过；smoke 与 `ui-budget.mjs` 由 handoff 在 finish 时运行。
+- **自动化**：结束前跑 `node scripts/verify.mjs --quick` 到全部通过；smoke 与 `ui-budget.mjs` 由 handoff 在 finish 时运行。
 - **放行**：由 handoff 判定（UI_HANDOFF §七）。U7 是里程碑 M4，由 `handoff milestone M4` 驱动真机全量回归。
 - 真机、真实触控、听感一律列为「待人工」，归入 U7，不得自行判定通过。
-- `git commit -m "UN: <标题>"`，按 `AGENTS.md` §6 的格式汇报。不要改 §七 进度表。
+- 不做 git 写操作：改动留在工作区，由 handoff 代为提交 `UN: <标题>`。按 `AGENTS.md` §6 的格式汇报。不要改 §七 进度表。

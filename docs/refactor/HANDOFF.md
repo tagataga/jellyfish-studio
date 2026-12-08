@@ -91,6 +91,7 @@ node scripts/handoff.mjs run
 ### 4.3 放行规则（handoff 自动判定）
 
 - **中间步骤**（T2–T4、T6、T8–T10、U1–U6）：`verify.mjs` 全绿 + 审查无「严重」→「已验收」；「一般 / 建议」自动记入遗留问题。
+- **审查收敛**：「严重」必须写出依据和正常使用中的触发条件，写不出的由 handoff 自动降为一般。`scripts/` 是单人本机脚本，并发、竞态、链接攻击、非常见文件系统不在威胁模型内（AGENTS.md §5）。第二轮起审查方只看「上一轮问题是否解决」和「本轮修复 diff 是否引入倒退」，既有代码里的新发现最多记一般；`finish --fresh-review` 可强制从头审。修复清单只列必须修的问题，修复会话固定 medium 推理强度。审查 3 轮仍未放行时 handoff 停下，由人决定继续 `fix` 还是 `accept --force "理由"`。
 - **T5**：同上，标「已验收（真机并入 M2）」。
 - **里程碑**（T1、T7、T11、U7）：先标「待人工」，`handoff milestone` 全部通过后才「已验收」。
 - 前序未验收时 `handoff start` 拒绝开始。
@@ -118,8 +119,10 @@ node scripts/handoff.mjs run
 | 时机 | 拦截 / 动作 |
 |---|---|
 | 编辑前（apply_patch / write_file / edit_file） | 不在 `scope.json` 本步骤范围内的文件；受保护文件（AGENTS.md、UI_RULES.md、门禁脚本、钩子配置、scope.json、vendor/pdfjs 等）；仓库外文件 |
-| 命令前（Bash / run_command） | `git push`、`--amend`、`reset --hard` 等改写历史；`Set-Content` / `Out-File` / 重定向写源文件（防 UTF-16 乱码）；`npm i <包>`；读取 `web/vendor`、`web/assets`、`node_modules` |
-| 代理准备结束（Stop） | 有改动时跑 `verify.mjs --quick`；失败或未提交就让代理继续修（每轮最多拦一次，防死循环） |
+| 命令前（Bash / run_command） | `git push`、`reset --hard` 等改写历史；`git add` / `commit` / `stash` 等写操作（提交由 handoff 代做）；`Set-Content` / `Out-File` / 重定向写源文件（防 UTF-16 乱码）；`npm i <包>`；读取 `web/vendor`、`web/assets`、`node_modules` |
+| 代理准备结束（Stop） | 有改动时跑 `verify.mjs --quick`；失败就让代理继续修（每轮最多拦一次，防死循环） |
+
+**提交由 handoff 代做**：Codex 的 `workspace-write` 沙箱里 `.git` 是只读的，执行方无法 `git add` / `commit`。执行方只把改动留在工作区；`exec` / `fix --exec` 结束后和 `finish` 开头，handoff 在沙箱外 `git add -A` 并按约定格式提交（首次 `TN: <Task 标题>`，之后 `TN-fix: 第 k 轮修复`，分次执行 `TN-partK: 操作 …`）。执行方可以在 `.handoff/<编号>/commit-msg.txt` 写一行摘要代替默认说明。越界文件同样会被提交，然后由 S1 判失败，进入修复清单。
 
 钩子是第一道防线；最终门禁是 `handoff finish` 在沙箱外运行的 `verify.mjs`。钩子没生效（项目未信任）时，越界会在 finish 时被 S1 拦下。
 
@@ -151,6 +154,8 @@ node scripts/handoff.mjs run
 | 运行 `/init` 覆盖 AGENTS.md | 定稿被改写 | AGENTS.md 是受保护文件，钩子拦截；S1 兜底 |
 | 写坏中文编码 / 换行混乱 | 乱码、整文件 diff | 钩子拦截 Set-Content / 重定向；E1 检查 BOM、CRLF、非法 UTF-8、新增 U+FFFD |
 | 多次提交时 diff 起点算错 | 审查漏看或多看 | 基线用标签 `jf/TN-base`，不再手算 `HEAD~1` |
+| 修复永不收敛 | 每轮审查挑出一批新的「严重」，执行方越修越防御（竞态、链接、exFAT…） | 威胁模型写进 AGENTS.md；严重须有触发条件；修复轮只审增量；一般问题不进修复清单；3 轮上限交给人 |
+| 门禁中途更新 | 已在跑的仓库需要新版脚本 | `handoff\update.ps1 -RepoRoot <仓库>`：只覆盖有变化的门禁文件，单独提交 `chore(handoff)`，S1 不算越界 |
 | 额度用尽 | `codex exec` 异常退出 | `run` 停下；稍后重跑同一命令，从进度表与 state 续上 |
 | 上下文被压缩后忘记红线 | 会话后半段越界 | 一个步骤一个会话；大 Task 用 `--ops` 拆开；钩子不依赖模型记忆 |
 | 钩子没生效 | 越界编辑没被当场拦下 | 项目未信任或钩子未信任：codex 中 `/hooks` 信任；finish 的 S1 仍会拦下 |
