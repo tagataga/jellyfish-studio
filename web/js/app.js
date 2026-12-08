@@ -183,6 +183,12 @@ async function loadSamples() {
 }
 
 async function bootstrap() {
+  const topbar = document.querySelector(".topbar");
+  new ResizeObserver(() => {
+    const height = topbar.getBoundingClientRect().height;
+    document.documentElement.style.setProperty("--topbar-h", `${height}px`);
+  }).observe(topbar, { box: "border-box" });
+
   keyboardView = new PianoKeyboardView(
     document.getElementById("piano-keyboard-mount"),
     midi,
