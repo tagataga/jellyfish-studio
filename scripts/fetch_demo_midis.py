@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
 import sys
 import urllib.request
 
@@ -33,6 +34,23 @@ DEMO_MAP: dict[str, str] = {
     "bach_bwv846.mid": "Bach/Prelude/bwv_846/Shi05M.mid",
 }
 
+# Git blob SHA-1 IDs of the published ASAP copies, including the blob header.
+PUBLISHED_BLOBS = {
+    "ravel_pavane.mid": "1a2ae747d86b12c4bbc365b7e0f2d389f5b222c9",
+    "ravel_ondine.mid": "eb2a0465bda6727c62576070f95cd862f3404375",
+    "debussy_reflets.mid": "26e87c69da5a3ffac8cb3b549ac10d3ee553ddc5",
+    "chopin_ballade_1.mid": "05edb7888e70d5f9e0f3b61bdf079e8d92601b88",
+    "chopin_barcarolle.mid": "82b23c0aa979304468cb1223a9d3998c16af5147",
+    "chopin_op10_12.mid": "0a927b077c1cf4ef5c4aa4c0d7fdd2a8a1111caf",
+    "liszt_campanella.mid": "eea9397aaca43189f1960e95c2deb6b8eba12807",
+    "rach_op23_4.mid": "3d6af449b52bd830688e17fcbab92c882ef04111",
+    "beethoven_op13_2.mid": "5fb56450212cb002acf80f74bfada3ab30edadc6",
+    "beethoven_op27_3.mid": "f200cd5eaafac579f3186a76d72907d9b63b96a1",
+    "schubert_op90_3.mid": "0454eadf8d226518bf2aad2d2b40c26dfbd62c72",
+    "mozart_k331_3.mid": "166d538701d4d7d71e81fdff0e16e181ab4fb14e",
+    "bach_bwv846.mid": "b44574a62d503c7bf3af20f0f1a103273f8a844e",
+}
+
 
 def valid_midi(data: bytes) -> bool:
     if len(data) < 14 or not data.startswith(b"MThd\x00\x00\x00\x06"):
@@ -48,15 +66,21 @@ def valid_midi(data: bytes) -> bool:
 
 def download_one(local_name: str, remote_rel: str) -> tuple[str, int]:
     cached = DEMO_CACHE / remote_rel
+    target = DEMOS_DIR / local_name
     data = cached.read_bytes() if cached.is_file() else b""
     if not valid_midi(data):
+        if target.is_file():
+            published = target.read_bytes()
+            header = f"blob {len(published)}\0".encode("ascii")
+            digest = hashlib.sha1(header + published, usedforsecurity=False).hexdigest()
+            if digest == PUBLISHED_BLOBS.get(local_name):
+                return local_name, len(published)
         req = urllib.request.Request(RAW_BASE + remote_rel, headers={"User-Agent": "Jellyfish-Studio/1.0"})
         with urllib.request.urlopen(req, timeout=25) as resp:
             data = resp.read()
         if not valid_midi(data):
             raise ValueError(f"{remote_rel} 不是完整的标准 MIDI 文件")
         write_atomic(cached, data)
-    target = DEMOS_DIR / local_name
     if not target.is_file() or target.read_bytes() != data:
         write_atomic(target, data)
     return local_name, len(data)

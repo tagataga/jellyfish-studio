@@ -87,6 +87,7 @@ def main() -> int:
         return 1
     failures = []
     previous = {}
+    previous_mf_anchor = None
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         jobs = [
             pool.submit(measure, executable, SAMPLES / entry["layer"] / f"{entry['name']}.mp3")
@@ -95,11 +96,14 @@ def main() -> int:
         for entry, job in zip(entries, jobs):
             layer = entry["layer"]
             name = entry["name"]
+            is_mf_anchor = layer == "mf" and entry["midi"] in LAYERS["pp"]
             try:
                 loudness, errors = job.result()
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 failures.append(f"{layer}/{name}: {exc}")
                 previous.pop(layer, None)
+                if is_mf_anchor:
+                    previous_mf_anchor = None
                 continue
             if layer in previous:
                 other_name, other_loudness = previous[layer]
@@ -107,6 +111,13 @@ def main() -> int:
                 if difference > 3.0 + 1e-9:
                     errors.append(f"loudness differs from {other_name} by {difference:.1f} LU (maximum 3)")
             previous[layer] = name, loudness
+            if is_mf_anchor:
+                if previous_mf_anchor is not None:
+                    other_name, other_loudness = previous_mf_anchor
+                    difference = abs(loudness - other_loudness)
+                    if difference > 3.0 + 1e-9:
+                        errors.append(f"anchor loudness differs from {other_name} by {difference:.1f} LU (maximum 3)")
+                previous_mf_anchor = name, loudness
             failures.extend(f"{layer}/{name}: {error}" for error in errors)
     if args.audition:
         try:
