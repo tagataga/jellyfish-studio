@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  damperTimeConstant,
+  lookupSampleLayer,
+  resolveSampleMix,
+  selectVoiceToSteal,
+} from "../web/js/core/audio-engine.js";
+
+const sample = (midi) => ({ midi, buffer: { midi } });
+
+test("sample lookup chooses the closest key and includes the three-semitone boundary", () => {
+  const bank = [sample(57), sample(64)];
+  assert.deepEqual(lookupSampleLayer(bank, 60), {
+    buffer: bank[0].buffer,
+    playbackRate: 2 ** (3 / 12),
+  });
+  assert.deepEqual(lookupSampleLayer([sample(63), ...bank.slice(1)], 60), {
+    buffer: { midi: 63 },
+    playbackRate: 2 ** (-3 / 12),
+  });
+  assert.equal(lookupSampleLayer([sample(56), sample(64)], 60), null);
+  assert.equal(lookupSampleLayer([], 60), null);
+  assert.equal(lookupSampleLayer(bank, 64, 442).playbackRate, 442 / 440);
+});
+
+test("velocity mix preserves the equal-power crossfade between nearby layers", () => {
+  const banks = { pp: [sample(57)], mf: [sample(60)], ff: [sample(63)] };
+  for (const [velocity, layers] of [[0.45, ["pp", "mf"]], [0.80, ["mf", "ff"]]]) {
+    const { mix, isMultiLayer } = resolveSampleMix(banks, 60, velocity);
+    assert.deepEqual(mix.map(({ layer }) => layer), layers);
+    assert.equal(isMultiLayer, true);
+    for (const { weight } of mix) assert.ok(Math.abs(weight - Math.SQRT1_2) < 1e-12);
+  }
+});
+
+test("out-of-range layers leave the mix and a nearby layer covers a missing velocity tier", () => {
+  const banks = { pp: [sample(56)], mf: [sample(60)], ff: [sample(64)] };
+  for (const velocity of [0.3, 0.45, 0.8, 0.95]) {
+    const { mix, isMultiLayer } = resolveSampleMix(banks, 60, velocity);
+    assert.deepEqual(mix.map(({ layer, weight }) => ({ layer, weight })), [{ layer: "mf", weight: 1 }]);
+    assert.equal(isMultiLayer, false);
+  }
+});
+
+test("an empty or distant bank mix selects the synth fallback", () => {
+  const banks = { pp: [sample(56)], mf: [], ff: [sample(64)] };
+  assert.deepEqual(resolveSampleMix(banks, 60, 0.65), { mix: [], isMultiLayer: false });
+});
+
+test("damper time constants follow the half-pedal curve including its boundaries", () => {
+  assert.equal(damperTimeConstant(0), 0.25);
+  assert.equal(damperTimeConstant(0.15), 0.25);
+  assert.ok(Math.abs(damperTimeConstant(0.45) - (0.25 + 7.75 * 0.5 ** 1.5)) < 1e-12);
+  assert.equal(damperTimeConstant(0.75), 8);
+  assert.equal(damperTimeConstant(1), Infinity);
+});
+
+test("voice stealing prefers the oldest same-key voice over released and quieter voices", () => {
+  const older = { midi: 60, startAt: 1, keyUpAt: Infinity, energy: 0.9 };
+  const retrigger = { midi: 60, startAt: 3, keyUpAt: Infinity, energy: 0.7 };
+  const released = { midi: 57, startAt: 0, keyUpAt: 2, energy: 0.1 };
+  const quiet = { midi: 64, startAt: 4, keyUpAt: Infinity, energy: 0.01 };
+  assert.equal(selectVoiceToSteal([quiet, released, retrigger, older], 60, 5), older);
+});
+
+test("voice stealing chooses the oldest released voice regardless of its energy", () => {
+  const older = { midi: 60, startAt: 1, keyUpAt: 4, energy: 0.9 };
+  const younger = { midi: 61, startAt: 2, keyUpAt: 3, energy: 0.02 };
+  const held = { midi: 64, startAt: 0, keyUpAt: 6, energy: 0.01 };
+  assert.equal(selectVoiceToSteal([younger, held, older], 65, 5), older);
+});
+
+test("voice stealing uses estimated energy when all voices are held", () => {
+  const louder = { midi: 60, startAt: 0, keyUpAt: Infinity, energy: 0.2 };
+  const quieter = { midi: 61, startAt: 1, keyUpAt: Infinity, energy: 0.1 };
+  assert.equal(selectVoiceToSteal([louder, quieter], 65, 2), quieter);
+});

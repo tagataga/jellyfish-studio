@@ -1,0 +1,801 @@
+/**
+ * 增强型 Web Audio 钢琴音频引擎
+ * - 多谐波微失谐弦振 + 琴槌击弦瞬态噪声 + 琴体共振与小厅卷积混响
+ * - 连续半踏板与重新踩踏抓音
+ * - 预留本地真实采样包（web/assets/samples/）自动探测与热插拔
+ */
+
+const NOTE_NAMES_SHARP = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+export const VELOCITY_TIERS = Object.freeze({ ppMax: 0.45, ffMin: 0.80 });
+export const PEDAL_ZONES = Object.freeze({ damp: 0.15, free: 0.75 });
+
+const VOICE_STEAL_FADE = 0.025;
+const MIN_FADE = 0.015;
+const OPEN_DAMPER_CUTOFF = 18500;
+const SAMPLE_LAYERS = [
+  { layer: "pp", calibration: 12.5, velocity: VELOCITY_TIERS.ppMax - 0.09 },
+  { layer: "mf", calibration: 2.35, velocity: (VELOCITY_TIERS.ppMax + VELOCITY_TIERS.ffMin) / 2 },
+  { layer: "ff", calibration: 3.45, velocity: VELOCITY_TIERS.ffMin + 0.08 },
+];
+
+export function lookupSampleLayer(bank, midi, tuningA4 = 440) {
+  let nearest = null;
+  let distance = Infinity;
+  for (const sample of bank) {
+    const diff = Math.abs(midi - sample.midi);
+    if (diff < distance) {
+      nearest = sample;
+      distance = diff;
+      if (diff === 0) break;
+    }
+  }
+  if (distance > 3) return null;
+  return {
+    buffer: nearest.buffer,
+    playbackRate: Math.pow(2, (midi - nearest.midi) / 12) * (tuningA4 / 440),
+  };
+}
+
+function crossfade(velocity, midpoint, halfWidth) {
+  const position = Math.max(0, Math.min(1, (velocity - midpoint + halfWidth) / (2 * halfWidth)));
+  return position * Math.PI / 2;
+}
+
+export function resolveSampleMix(banks, midi, velocity, tuningA4 = 440) {
+  const ppToMf = crossfade(velocity, VELOCITY_TIERS.ppMax, 0.09);
+  const mfToFf = crossfade(velocity, VELOCITY_TIERS.ffMin, 0.08);
+  const weights = [Math.cos(ppToMf), Math.sin(ppToMf) * Math.cos(mfToFf), Math.sin(mfToFf)];
+  const available = SAMPLE_LAYERS.flatMap((layer, index) => {
+    const sample = lookupSampleLayer(banks[layer.layer], midi, tuningA4);
+    return sample ? [{ ...layer, ...sample, weight: weights[index] }] : [];
+  });
+  const isMultiLayer = available.length > 1;
+  if (available.length === 0) return { mix: [], isMultiLayer };
+
+  const mix = available.filter(({ weight }) => weight >= 0.02);
+  if (mix.length === 0) {
+    const closest = available.reduce((best, part) =>
+      Math.abs(velocity - part.velocity) < Math.abs(velocity - best.velocity) ? part : best);
+    mix.push({ ...closest, weight: 1 });
+  }
+  const power = Math.hypot(...mix.map(({ weight }) => weight));
+  for (const part of mix) {
+    part.weight /= power;
+    if (!isMultiLayer && part.layer === "mf") part.calibration = 2.45;
+  }
+  return { mix, isMultiLayer };
+}
+
+function damperPosition(depth) {
+  return Math.max(0, (depth - PEDAL_ZONES.damp) / (PEDAL_ZONES.free - PEDAL_ZONES.damp));
+}
+
+export function damperTimeConstant(depth) {
+  if (depth > PEDAL_ZONES.free) return Infinity;
+  return 0.25 + (8 - 0.25) * Math.pow(damperPosition(depth), 1.5);
+}
+
+export function selectVoiceToSteal(voices, midi, when) {
+  function priority(voice) {
+    if (voice.midi === midi && voice.startAt <= when) return 0;
+    return voice.keyUpAt <= when ? 1 : 2;
+  }
+
+  return voices.reduce((best, voice) => {
+    const rank = priority(voice);
+    const bestRank = priority(best);
+    if (rank !== bestRank) return rank < bestRank ? voice : best;
+    if (rank === 2 && voice.energy !== best.energy) return voice.energy < best.energy ? voice : best;
+    return voice.startAt < best.startAt ? voice : best;
+  });
+}
+
+function damperLevelAt(envelope, when) {
+  const segment = envelope.findLast(({ at }) => at <= when);
+  return segment ? segment.level * Math.exp(-(when - segment.at) / segment.tau) : 1;
+}
+
+function holdParamAtTime(param, when, level) {
+  if (typeof param.cancelAndHoldAtTime === "function") {
+    param.cancelAndHoldAtTime(when);
+  } else {
+    param.cancelScheduledValues(when);
+  }
+  param.setValueAtTime(level, when);
+}
+
+function isMobileDevice() {
+  const device = globalThis.navigator;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(device?.userAgent ?? "") ||
+    (device?.platform === "MacIntel" && device.maxTouchPoints > 1);
+}
+
+export function midiToFreq(midi, tuningA4 = 440) {
+  return tuningA4 * Math.pow(2, (midi - 69) / 12);
+}
+
+export function midiToNoteName(midi) {
+  const octave = Math.floor(midi / 12) - 1;
+  return `${NOTE_NAMES_SHARP[midi % 12]}${octave}`;
+}
+
+export function noteNameToMidi(name) {
+  const m = String(name).trim().match(/^([A-Ga-g])([#b]?)(-?\d)$/);
+  if (!m) return null;
+  const map = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  let semi = map[m[1].toUpperCase()];
+  if (m[2] === "#") semi += 1;
+  if (m[2] === "b") semi -= 1;
+  const octave = parseInt(m[3], 10);
+  return (octave + 1) * 12 + semi;
+}
+
+const PROFILES = {
+  steinway_grand: {
+    label: "施坦威三角琴（88键实录）",
+    brightness: 1.0,
+    detuneCents: 0,
+    hammerGain: 0,
+    reverbWet: 0.14,
+    decayScale: 1.0,
+    isSampled: true,
+  },
+  grand_warm: {
+    label: "温润三角琴（合成）",
+    brightness: 1.0,
+    detuneCents: 2.2,
+    hammerGain: 0.16,
+    reverbWet: 0.22,
+    decayScale: 1.05,
+  },
+  upright_intimate: {
+    label: "柔和立式琴房（合成）",
+    brightness: 0.72,
+    detuneCents: 3.4,
+    hammerGain: 0.12,
+    reverbWet: 0.14,
+    decayScale: 0.85,
+  },
+  bright_concert: {
+    label: "明亮音乐厅（合成）",
+    brightness: 1.38,
+    detuneCents: 1.6,
+    hammerGain: 0.22,
+    reverbWet: 0.30,
+    decayScale: 1.15,
+  },
+  custom_samples: {
+    label: "施坦威三角琴（88键实录）",
+    brightness: 1.0,
+    detuneCents: 0,
+    hammerGain: 0,
+    reverbWet: 0.14,
+    decayScale: 1.0,
+    isSampled: true,
+  },
+};
+
+const SPACE_PRESETS = {
+  dry: { label: "琴房干声", wetScale: 0.25 },
+  salon: { label: "沙龙共鸣", wetScale: 1.0 },
+  hall: { label: "音乐厅", wetScale: 1.85 },
+};
+
+export class PianoAudioEngine {
+  constructor({ context = null } = {}) {
+    this.ctx = context;
+    this.masterGain = null;
+    this.dryGain = null;
+    this.wetGain = null;
+    this.convolver = null;
+    this.noiseBuffer = null;
+
+    this.profile = "steinway_grand";
+    this.volume = 0.82;
+    this.muted = false;
+    this.pedalDepth = 0;
+    this.pedalChanges = [];
+    this.tuningA4 = 440; // 支持 440Hz / 442Hz 古典基准音高
+    this.space = "salon"; // dry | salon | hall
+
+    this.activeVoices = new Set();
+    this.voiceLimit = isMobileDevice() ? 48 : 96;
+
+    // 本地热插拔真实钢琴三层力度采样池（pp 极弱 / mf 88键全覆盖 / ff 极强）
+    this.sampleLayers = {
+      pp: new Map(),
+      mf: new Map(),
+      ff: new Map(),
+    };
+    this.sampleLayerBanks = {
+      pp: [],
+      mf: [],
+      ff: [],
+    };
+    this.sampleBank = [];
+    this.sampleMap = this.sampleLayers.mf;
+    this._pendingRawBuffers = new Map(); // `${layer}:${midi}` -> { layer, midi, raw }
+    this.samplesLoaded = false;
+    this._loadingPromise = null;
+    this.lastDynamicLayer = "mf";
+  }
+
+  ensureContext() {
+    if (!this.ctx) {
+      const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
+      this.ctx = new AudioCtx();
+    }
+    if (!this.masterGain) {
+      // 主输出带轻微柔化压缩，防止和弦削波失真
+      const compressor = this.ctx.createDynamicsCompressor();
+      compressor.threshold.value = -14;
+      compressor.knee.value = 18;
+      compressor.ratio.value = 4;
+      compressor.attack.value = 0.004;
+      compressor.release.value = 0.18;
+
+      const limiter = this.ctx.createDynamicsCompressor();
+      limiter.threshold.value = -3;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.001;
+
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
+
+      this.dryGain = this.ctx.createGain();
+      this.wetGain = this.ctx.createGain();
+      this.convolver = this.ctx.createConvolver();
+      this.convolver.buffer = this._createStudioImpulse(1.65, 2.8);
+
+      this.dryGain.connect(compressor);
+      this.wetGain.connect(this.convolver);
+      this.convolver.connect(compressor);
+      compressor.connect(this.masterGain);
+      this.masterGain.connect(limiter);
+      limiter.connect(this.ctx.destination);
+
+      this.noiseBuffer = this._createNoiseBuffer(0.06);
+      this._applyProfileGains();
+    }
+    if (this.ctx.state === "suspended" && !("startRendering" in this.ctx)) {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  _createStudioImpulse(durationSec, decay) {
+    const rate = this.ctx.sampleRate;
+    const len = Math.floor(rate * durationSec);
+    const buf = this.ctx.createBuffer(2, len, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const white = Math.random() * 2 - 1;
+        // 低通平滑，模拟木质琴房温暖反射而非金属噪点
+        lp = lp * 0.72 + white * 0.28;
+        data[i] = lp * Math.pow(1 - t, decay);
+      }
+    }
+    return buf;
+  }
+
+  _createNoiseBuffer(durationSec) {
+    const rate = this.ctx.sampleRate;
+    const len = Math.floor(rate * durationSec);
+    const buf = this.ctx.createBuffer(1, len, rate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (rate * 0.012));
+    }
+    return buf;
+  }
+
+  _applyProfileGains() {
+    if (!this.dryGain || !this.wetGain) return;
+    const cfg = PROFILES[this.profile] || PROFILES.grand_warm;
+    const spaceCfg = SPACE_PRESETS[this.space] || SPACE_PRESETS.salon;
+    const wet = Math.min(0.42, cfg.reverbWet * spaceCfg.wetScale);
+    this.dryGain.gain.value = 1 - wet * 0.35;
+    this.wetGain.gain.value = wet;
+  }
+
+  setProfile(profile) {
+    if (PROFILES[profile]) {
+      this.profile = profile;
+      this._applyProfileGains();
+    }
+  }
+
+  setTuning(hz) {
+    const val = Number(hz);
+    if (val >= 415 && val <= 466) {
+      this.tuningA4 = val;
+    }
+  }
+
+  setSpace(space) {
+    if (SPACE_PRESETS[space]) {
+      this.space = space;
+      this._applyProfileGains();
+    }
+  }
+
+  setVolume(val) {
+    this.volume = Math.max(0, Math.min(1, Number(val)));
+    if (this.masterGain && !this.muted) {
+      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.015);
+    }
+  }
+
+  setMuted(flag) {
+    this.muted = Boolean(flag);
+    if (this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.015);
+    }
+  }
+
+  unlock() {
+    const ctx = this.ensureContext();
+    if (this._pendingRawBuffers.size > 0) {
+      this._flushPendingDecodes();
+    }
+    return ctx;
+  }
+
+  async _flushPendingDecodes() {
+    if (!this.ctx || this._pendingRawBuffers.size === 0) return;
+    const entries = Array.from(this._pendingRawBuffers.entries());
+    this._pendingRawBuffers.clear();
+    for (const [, item] of entries) {
+      try {
+        const buffer = await this.ctx.decodeAudioData(item.raw.slice(0));
+        this._registerDecodedSample(item.midi, buffer, item.layer);
+      } catch {
+        // ignore single decode failure
+      }
+    }
+  }
+
+  _registerDecodedSample(midi, buffer, layer = "mf") {
+    const l = this.sampleLayers[layer] ? layer : "mf";
+    this.sampleLayers[l].set(midi, buffer);
+    this.sampleLayerBanks[l] = Array.from(this.sampleLayers[l].entries())
+      .map(([m, buf]) => ({ midi: m, buffer: buf }))
+      .sort((a, b) => a.midi - b.midi);
+    if (l === "mf") {
+      this.sampleBank = this.sampleLayerBanks.mf;
+    }
+    this.samplesLoaded =
+      this.sampleLayerBanks.mf.length > 0 ||
+      this.sampleLayerBanks.pp.length > 0 ||
+      this.sampleLayerBanks.ff.length > 0;
+  }
+
+  getLoadedLayerSummary() {
+    const pp = this.sampleLayers.pp.size;
+    const mf = this.sampleLayers.mf.size;
+    const ff = this.sampleLayers.ff.size;
+    const activeLayers = (pp > 0 ? 1 : 0) + (mf > 0 ? 1 : 0) + (ff > 0 ? 1 : 0);
+    return { pp, mf, ff, total: pp + mf + ff, activeLayers };
+  }
+
+  /**
+   * 并发渐进加载施坦威三层力度采样（先核心 mf 中音区秒响，再补齐 pp / ff 真实力度层）
+   */
+  async loadLocalSamples(sampleList, onProgress = null) {
+    if (!Array.isArray(sampleList) || sampleList.length === 0) {
+      return this.getLoadedLayerSummary().total;
+    }
+    if (this._loadingPromise) {
+      return this._loadingPromise;
+    }
+
+    const layerPriority = { mf: 0, pp: 1, ff: 2 };
+    const jobs = sampleList
+      .map((item) => {
+        const layer = item.layer && this.sampleLayers[item.layer] ? item.layer : "mf";
+        return { midi: noteNameToMidi(item.name), url: item.url, layer };
+      })
+      .filter((x) => x.midi !== null && x.url && !this.sampleLayers[x.layer].has(x.midi))
+      .sort((a, b) => {
+        // 先让核心中音区（C3..C6）的 mf 优先秒开，随后 pp/ff 与两端音区并发跟上
+        const aCore = a.layer === "mf" && a.midi >= 48 && a.midi <= 84 ? 0 : 1;
+        const bCore = b.layer === "mf" && b.midi >= 48 && b.midi <= 84 ? 0 : 1;
+        if (aCore !== bCore) return aCore - bCore;
+        const pa = layerPriority[a.layer] ?? 1;
+        const pb = layerPriority[b.layer] ?? 1;
+        if (pa !== pb) return pa - pb;
+        return Math.abs(a.midi - 60) - Math.abs(b.midi - 60);
+      });
+
+    if (jobs.length === 0) return this.getLoadedLayerSummary().total;
+
+    this._loadingPromise = (async () => {
+      const ctx = this.ensureContext();
+      const total = sampleList.length;
+      let cursor = 0;
+      const concurrency = 6;
+
+      const worker = async () => {
+        while (cursor < jobs.length) {
+          const idx = cursor++;
+          const job = jobs[idx];
+          try {
+            const res = await fetch(job.url);
+            if (!res.ok) continue;
+            const arr = await res.arrayBuffer();
+            try {
+              const buffer = await ctx.decodeAudioData(arr.slice(0));
+              this._registerDecodedSample(job.midi, buffer, job.layer);
+            } catch {
+              this._pendingRawBuffers.set(`${job.layer}:${job.midi}`, {
+                layer: job.layer,
+                midi: job.midi,
+                raw: arr,
+              });
+            }
+          } catch {
+            // 忽略单个文件网络异常
+          } finally {
+            if (typeof onProgress === "function") {
+              try {
+                onProgress(this.getLoadedLayerSummary(), total);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, () => worker()));
+      this._loadingPromise = null;
+      return this.getLoadedLayerSummary().total;
+    })();
+
+    return this._loadingPromise;
+  }
+
+  noteOn(midi, velocity = 0.78, when) {
+    if (midi < 21 || midi > 108) return;
+    const ctx = this.ensureContext();
+    const startAt = Math.max(ctx.currentTime, when ?? ctx.currentTime);
+    const vel = Math.max(0.08, Math.min(1.0, velocity));
+
+    if (this._pendingRawBuffers.size > 0) {
+      this._flushPendingDecodes();
+    }
+
+    this.lastDynamicLayer = vel < VELOCITY_TIERS.ppMax ? "pp" : vel > VELOCITY_TIERS.ffMin ? "ff" : "mf";
+    const activeProfile = PROFILES[this.profile] || PROFILES.grand_warm;
+    if (activeProfile.isSampled && this.samplesLoaded) {
+      const { mix, isMultiLayer } = resolveSampleMix(this.sampleLayerBanks, midi, vel, this.tuningA4);
+      if (mix.length > 0) {
+        this._triggerSampleVoice(midi, vel, startAt, mix, isMultiLayer);
+        return;
+      }
+    }
+
+    const cfg = activeProfile.isSampled ? PROFILES.grand_warm : activeProfile;
+    this._triggerSynthVoice(midi, vel, startAt, cfg);
+  }
+
+  _triggerSynthVoice(midi, vel, now, cfg) {
+    const ctx = this.ctx;
+    const freq = midiToFreq(midi, this.tuningA4);
+    // 音高越高衰减越快，模拟物理琴弦特性
+    const pitchNorm = (midi - 21) / 87;
+    const decayTime = (4.1 - pitchNorm * 3.1) * cfg.decayScale;
+
+    const voiceGain = ctx.createGain();
+    const peakGain = (0.28 - pitchNorm * 0.06) * Math.pow(vel, 1.35);
+
+    // 柔和低通滤波器：起音瞬间明亮，随后迅速收敛高频
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    const maxCutoff = Math.min(11000, freq * (3.2 + vel * 6.0) * cfg.brightness);
+    const sustainCutoff = Math.min(4800, freq * (1.7 + vel * 1.6) * cfg.brightness);
+    filter.frequency.setValueAtTime(maxCutoff, now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(220, sustainCutoff), now + 0.16);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(160, freq * 1.35), now + decayTime);
+    filter.Q.value = 0.7;
+
+    const output = this._connectVoice(filter, voiceGain, (pitchNorm - 0.5) * 0.55);
+
+    // 包络：极快柔和起音 + 自然对数衰减
+    voiceGain.gain.setValueAtTime(0.0001, now);
+    voiceGain.gain.linearRampToValueAtTime(peakGain, now + 0.006);
+    voiceGain.gain.exponentialRampToValueAtTime(Math.max(0.0004, peakGain * 0.42), now + 0.22);
+    voiceGain.gain.exponentialRampToValueAtTime(0.0003, now + decayTime);
+
+    const nodes = [];
+    // 1. 主弦基频（三角波更温润）
+    const osc1 = ctx.createOscillator();
+    osc1.type = "triangle";
+    osc1.frequency.setValueAtTime(freq, now);
+    osc1.detune.setValueAtTime(-cfg.detuneCents * 0.5, now);
+    const g1 = ctx.createGain();
+    g1.gain.value = 0.68;
+    osc1.connect(g1).connect(filter);
+    osc1.start(now);
+    nodes.push(osc1);
+
+    // 2. 双弦微失谐（模拟同音琴弦自然丰满拍音）
+    const osc2 = ctx.createOscillator();
+    osc2.type = "sine";
+    osc2.frequency.setValueAtTime(freq, now);
+    osc2.detune.setValueAtTime(cfg.detuneCents, now);
+    const g2 = ctx.createGain();
+    g2.gain.value = 0.42;
+    osc2.connect(g2).connect(filter);
+    osc2.start(now);
+    nodes.push(osc2);
+
+    // 3. 二倍频泛音（中低音琴体厚度与清晰度）
+    const osc3 = ctx.createOscillator();
+    osc3.type = "sine";
+    osc3.frequency.setValueAtTime(freq * 2, now);
+    osc3.detune.setValueAtTime(1.1, now);
+    const g3 = ctx.createGain();
+    g3.gain.value = 0.24 * (1 - pitchNorm * 0.45);
+    osc3.connect(g3).connect(filter);
+    osc3.start(now);
+    nodes.push(osc3);
+
+    // 4. 三倍频轻微金属光泽（仅在中等力度以上显现）
+    if (freq * 3 < 9500) {
+      const osc4 = ctx.createOscillator();
+      osc4.type = "sine";
+      osc4.frequency.setValueAtTime(freq * 3, now);
+      const g4 = ctx.createGain();
+      g4.gain.setValueAtTime(0.09 * vel, now);
+      g4.gain.exponentialRampToValueAtTime(0.0005, now + 0.35);
+      osc4.connect(g4).connect(filter);
+      osc4.start(now);
+      nodes.push(osc4);
+    }
+
+    // 5. 琴槌击弦瞬态噪声
+    if (this.noiseBuffer && cfg.hammerGain > 0) {
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = Math.min(4200, Math.max(450, freq * 2.4));
+      bp.Q.value = 1.4;
+      const ng = ctx.createGain();
+      ng.gain.value = cfg.hammerGain * Math.pow(vel, 1.5);
+      noise.connect(bp).connect(ng).connect(output.damperTone);
+      noise.start(now);
+      nodes.push(noise);
+    }
+
+    const stopAt = now + decayTime + 0.15;
+    for (const node of nodes) node.stop(stopAt);
+    this._trackVoice(midi, now, stopAt, peakGain, decayTime, nodes, output);
+  }
+
+  _connectVoice(tone, voiceGain, pan) {
+    const ctx = this.ctx;
+    const damperTone = ctx.createBiquadFilter();
+    damperTone.type = "lowpass";
+    damperTone.Q.value = -3;
+    damperTone.frequency.value = OPEN_DAMPER_CUTOFF;
+    const damperGain = ctx.createGain();
+    tone.connect(damperTone).connect(voiceGain).connect(damperGain);
+
+    let output = damperGain;
+    if (ctx.createStereoPanner) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = pan;
+      damperGain.connect(panner);
+      output = panner;
+    }
+    output.connect(this.dryGain);
+    output.connect(this.wetGain);
+    return { damperTone, damperGain, output };
+  }
+
+  _triggerSampleVoice(midi, vel, now, mix, isMultiLayer) {
+    const ctx = this.ctx;
+
+    // 单层采样用较低的滤波截止频率模拟力度变化
+    const toneFilter = ctx.createBiquadFilter();
+    toneFilter.type = "lowpass";
+    const cutoff = isMultiLayer
+      ? 3600 + Math.pow(vel, 1.05) * 14500
+      : 1400 + Math.pow(vel, 1.3) * 14500;
+    toneFilter.frequency.setValueAtTime(Math.min(18500, cutoff), now);
+    toneFilter.Q.value = 0.5;
+
+    const pitchNorm = (midi - 21) / 87;
+    const registerComp = 1.0 + (pitchNorm > 0.72 ? (pitchNorm - 0.72) * 0.75 : 0);
+    const voiceGain = ctx.createGain();
+    const dynEnv = Math.pow(vel, isMultiLayer ? 1.08 : 1.32);
+    const peakGain = registerComp * dynEnv;
+    voiceGain.gain.setValueAtTime(0.0005, now);
+    voiceGain.gain.linearRampToValueAtTime(peakGain, now + 0.004);
+
+    const output = this._connectVoice(toneFilter, voiceGain, (pitchNorm - 0.5) * 0.42);
+
+    const nodes = [];
+    let duration = 0;
+    for (const part of mix) {
+      const src = ctx.createBufferSource();
+      src.buffer = part.buffer;
+      src.playbackRate.value = part.playbackRate;
+      const layerGain = ctx.createGain();
+      layerGain.gain.value = part.weight * part.calibration;
+      src.connect(layerGain);
+      layerGain.connect(toneFilter);
+      src.start(now);
+      nodes.push(src);
+      duration = Math.max(duration, part.buffer.duration / part.playbackRate);
+    }
+    this._trackVoice(midi, now, now + duration, peakGain, Math.min(duration, 3), nodes, output);
+  }
+
+  _trackVoice(midi, startAt, endAt, peakGain, decayTime, nodes, output) {
+    const voice = {
+      midi, startAt, endAt, peakGain, decayTime, nodes, ...output,
+      closedCutoff: midiToFreq(midi, this.tuningA4) * 0.35,
+      keyUpAt: Infinity,
+      retireAt: Infinity,
+      damping: [],
+    };
+    let remaining = nodes.length;
+    for (const node of nodes) {
+      node.onended = () => {
+        if (--remaining === 0) {
+          voice.output.disconnect();
+          this.activeVoices.delete(voice);
+        }
+      };
+    }
+
+    let retrigger;
+    let nextVoice;
+    const active = [];
+    for (const previous of this.activeVoices) {
+      if (Math.min(previous.endAt, previous.retireAt) <= startAt) continue;
+      active.push(previous);
+      if (previous.midi === midi) {
+        if (previous.startAt <= startAt) retrigger = previous;
+        else if (!nextVoice || previous.startAt < nextVoice.startAt) nextVoice = previous;
+      }
+    }
+    if (retrigger) {
+      this._fadeVoice(retrigger, startAt, VOICE_STEAL_FADE);
+    } else if (active.length >= this.voiceLimit) {
+      const candidates = active.map((candidate) => {
+        const age = startAt - candidate.startAt;
+        const amplitude = age < 0 ? 0 :
+          candidate.peakGain * Math.exp(-age / candidate.decayTime) * damperLevelAt(candidate.damping, startAt);
+        return { ...candidate, energy: amplitude ** 2, voice: candidate };
+      });
+      const victim = selectVoiceToSteal(candidates, midi, startAt);
+      this._fadeVoice(victim.voice, startAt, VOICE_STEAL_FADE);
+    }
+    if (nextVoice && nextVoice.startAt < nextVoice.retireAt) {
+      this._fadeVoice(voice, nextVoice.startAt, VOICE_STEAL_FADE);
+    }
+    this.activeVoices.add(voice);
+  }
+
+  noteOff(midi, when) {
+    if (!this.ctx) return;
+    const at = Math.max(this.ctx.currentTime, when ?? this.ctx.currentTime);
+    let voice;
+    for (const candidate of this.activeVoices) {
+      if (candidate.midi === midi && candidate.startAt <= at &&
+          at < Math.min(candidate.keyUpAt, candidate.retireAt, candidate.endAt) &&
+          (!voice || candidate.startAt >= voice.startAt)) {
+        voice = candidate;
+      }
+    }
+    if (!voice) return;
+    voice.keyUpAt = at;
+    // MIDI 89 以上的琴弦无制音器，松键后仍自然衰减
+    if (midi < 89) this._scheduleDamper(voice, at);
+  }
+
+  _pedalDepthAt(when) {
+    return this.pedalChanges.findLast(({ at }) => at <= when)?.depth ?? this.pedalDepth;
+  }
+
+  get sustainDown() {
+    return this._pedalDepthAt(this.ctx?.currentTime ?? 0) >= PEDAL_ZONES.damp;
+  }
+
+  setSustain(isDown) {
+    this.setPedalDepth(isDown ? 1 : 0);
+  }
+
+  setPedalDepth(depth, when) {
+    const now = this.ctx?.currentTime ?? 0;
+    const at = Math.max(now, when ?? now);
+    const value = Math.max(0, Math.min(1, depth));
+    if (this._pedalDepthAt(at) === value) return;
+
+    this.pedalDepth = this._pedalDepthAt(now);
+    this.pedalChanges = this.pedalChanges.filter((change) => change.at > now && change.at !== at);
+    if (at === now) this.pedalDepth = value;
+    else {
+      this.pedalChanges.push({ at, depth: value });
+      this.pedalChanges.sort((a, b) => a.at - b.at);
+    }
+
+    for (const voice of this.activeVoices) {
+      const from = Math.max(at, voice.keyUpAt);
+      if (voice.midi < 89 && from < Math.min(voice.retireAt, voice.endAt)) {
+        this._scheduleDamper(voice, from);
+      }
+    }
+  }
+
+  _scheduleDamper(voice, when) {
+    const gain = voice.damperGain.gain;
+    const cutoff = voice.damperTone.frequency;
+    // 保存衰减曲线以便在任意排程时间取当前电平，Firefox 也能连续抓音。
+    const envelope = voice.damping;
+    const lastPast = envelope.findLastIndex(({ at }) => at <= this.ctx.currentTime && at < when);
+    if (lastPast > 0) envelope.splice(0, lastPast);
+    while (envelope.at(-1)?.at >= when) envelope.pop();
+    holdParamAtTime(gain, when, damperLevelAt(envelope, when));
+    cutoff.cancelScheduledValues(when);
+
+    const changes = [{ at: when, depth: this._pedalDepthAt(when) }];
+    for (const change of this.pedalChanges) {
+      if (change.at > when && change.at < Math.min(voice.retireAt, voice.endAt)) changes.push(change);
+    }
+    for (const { at, depth } of changes) {
+      const tau = damperTimeConstant(depth);
+      const level = damperLevelAt(envelope, at);
+      envelope.push({ at, tau, level });
+      if (at !== when) gain.setValueAtTime(level, at);
+      if (tau !== Infinity) gain.setTargetAtTime(0, at, tau);
+      // 制音器接近琴弦时先削弱高次泛音，完全贴合时也会压低基频。
+      const openness = tau === Infinity ? 1 : damperPosition(depth) ** 3.5;
+      const hz = voice.closedCutoff * (OPEN_DAMPER_CUTOFF / voice.closedCutoff) ** openness;
+      cutoff.setTargetAtTime(hz, at, 0.025);
+    }
+
+    if (voice.retireAt < Infinity) this._rampOut(voice);
+  }
+
+  _rampOut(voice) {
+    const gain = voice.damperGain.gain;
+    const when = voice.retireAt;
+    holdParamAtTime(gain, when, damperLevelAt(voice.damping, when));
+    gain.linearRampToValueAtTime(0, when + voice.fadeSec);
+  }
+
+  _fadeVoice(voice, when, fadeSec) {
+    if (when >= Math.min(voice.retireAt, voice.endAt)) return;
+    voice.retireAt = when;
+    voice.fadeSec = fadeSec;
+    while (voice.damping.at(-1)?.at >= when) voice.damping.pop();
+    this._rampOut(voice);
+    let stopAt = Math.min(voice.endAt, when + fadeSec);
+    if (voice.startAt > when) stopAt = Math.min(stopAt, voice.startAt);
+    voice.endAt = stopAt;
+    for (const node of voice.nodes) node.stop(stopAt);
+  }
+
+  allNotesOff({ fadeSec = 0.06 } = {}) {
+    this.pedalDepth = 0;
+    this.pedalChanges = [];
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const fade = Math.max(MIN_FADE, fadeSec);
+    for (const voice of this.activeVoices) {
+      this._fadeVoice(voice, now, fade);
+    }
+  }
+}
+
+export { PianoAudioEngine as AudioEngine };

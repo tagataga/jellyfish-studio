@@ -1,0 +1,188 @@
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const origin = "http://audio-probe.test";
+const browser = await chromium.launch({ timeout: 15000 });
+try {
+  const page = await browser.newPage();
+  await page.route(`${origin}/**`, async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === "/") {
+      await route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Audio probe</title>" });
+      return;
+    }
+    const path = fileURLToPath(new URL(`../web${pathname}`, import.meta.url));
+    await route.fulfill({ path });
+  });
+  await page.goto(origin);
+
+  const results = await page.evaluate(async () => {
+    const { AudioEngine } = await import("/js/core/audio-engine.js");
+    const manifestResponse = await fetch("/assets/samples/v1/manifest.json");
+    if (!manifestResponse.ok) throw new Error(`采样清单加载失败：HTTP ${manifestResponse.status}`);
+    const manifest = await manifestResponse.json();
+    const rate = 44100;
+    // 两级压缩器各有约 6 ms 前瞻，取输出中对应音频事件的窗口。
+    const outputDelay = 0.012;
+    const makeContext = (seconds) => new OfflineAudioContext(2, rate * seconds, rate);
+
+    async function loadEngine(context, samples) {
+      const engine = new AudioEngine({ context });
+      const loaded = await engine.loadLocalSamples(samples);
+      if (loaded !== samples.length) throw new Error(`采样加载 ${loaded}/${samples.length}`);
+      return engine;
+    }
+
+    function channels(buffer) {
+      return [buffer.getChannelData(0), buffer.getChannelData(1)];
+    }
+
+    function rms(pcm, start, end) {
+      const first = Math.round(start * rate);
+      const last = Math.round(end * rate);
+      let sum = 0;
+      for (const channel of pcm) {
+        for (let i = first; i < last; i++) sum += channel[i] ** 2;
+      }
+      return Math.sqrt(sum / ((last - first) * pcm.length));
+    }
+
+    async function fastPassage() {
+      const context = makeContext(6);
+      const engine = await loadEngine(context, manifest);
+      const releaseTimes = [];
+      const seen = new Set();
+      engine.setPedalDepth(1, 0);
+      for (let i = 0; i < 30; i++) {
+        const midi = 48 + (i * 7) % 24;
+        const at = 0.1 + i * 0.06;
+        engine.noteOn(midi, i % 2 === 0 ? 0.3 : 0.95, at);
+        if (seen.has(midi)) releaseTimes.push(at);
+        seen.add(midi);
+        engine.noteOff(midi, at + 0.045);
+        releaseTimes.push(at + 0.045);
+      }
+      engine.setPedalDepth(0, 1.95);
+      releaseTimes.push(1.95);
+
+      const pcm = channels(await context.startRendering());
+      let peak = 0;
+      for (const channel of pcm) {
+        for (const value of channel) peak = Math.max(peak, Math.abs(value));
+      }
+
+      let worstClick = { ratio: 0, time: 0 };
+      for (const time of releaseTimes) {
+        const start = time + outputDelay - 0.005;
+        const end = time + outputDelay + 0.005;
+        const first = Math.round(start * rate);
+        const last = Math.round(end * rate);
+        for (const channel of pcm) {
+          let difference = 0;
+          for (let i = first + 1; i < last; i++) {
+            difference = Math.max(difference, Math.abs(channel[i] - channel[i - 1]));
+          }
+          const ratio = difference === 0 ? 0 : difference / rms([channel], start, end);
+          if (ratio > worstClick.ratio) worstClick = { ratio, time };
+        }
+      }
+      return { peak, worstClick, windows: releaseTimes.length };
+    }
+
+    async function halfPedal(depth) {
+      const midi = 60;
+      const seconds = 16;
+      const context = makeContext(seconds);
+      const nearMiddleC = manifest.filter((sample) => Math.abs(sample.midi - midi) <= 3);
+      const engine = await loadEngine(context, nearMiddleC);
+      const start = 0.1;
+      const release = start + 0.5;
+      engine.setPedalDepth(depth, 0);
+      engine.noteOn(midi, 0.60, start);
+      engine.noteOff(midi, release);
+
+      const pcm = channels(await context.startRendering());
+      const alignedRelease = release + outputDelay;
+      const window = 0.05;
+      const reference = rms(pcm, alignedRelease - window, alignedRelease);
+      const threshold = reference * 0.01;
+      // 用最后一个越过阈值的窗口，避免把弦振拍频的短暂低谷当成衰减终点。
+      let decay = 0;
+      let settled = false;
+      for (let end = seconds; end >= alignedRelease + window; end -= window) {
+        if (rms(pcm, end - window, end) >= threshold) {
+          decay = end - alignedRelease;
+          break;
+        }
+        settled = true;
+      }
+      return { depth, reference, decay, settled };
+    }
+
+    async function partialBank() {
+      const context = makeContext(2);
+      const sources = [];
+      let oscillatorCount = 0;
+      const makeSource = context.createBufferSource.bind(context);
+      const makeOscillator = context.createOscillator.bind(context);
+      context.createBufferSource = () => {
+        const source = makeSource();
+        sources.push(source);
+        return source;
+      };
+      context.createOscillator = () => {
+        oscillatorCount++;
+        return makeOscillator();
+      };
+      // 低音端只留邻键，高音端整段缺失，同时覆盖邻键变调和合成回退。
+      const partial = manifest.filter(({ midi }) => midi >= 23)
+        .sort((a, b) => a.midi - b.midi)
+        .slice(0, Math.floor(manifest.length / 2));
+      const engine = await loadEngine(context, partial);
+      const keys = [];
+      for (const [midi, at] of [[21, 0.1], [108, 0.9]]) {
+        const first = sources.length;
+        const priorOscillators = oscillatorCount;
+        engine.noteOn(midi, 0.6, at);
+        keys.push({
+          midi, at,
+          rates: sources.slice(first).map((source) => source.playbackRate.value),
+          oscillators: oscillatorCount - priorOscillators,
+        });
+        engine.noteOff(midi, at + 0.3);
+      }
+      const pcm = channels(await context.startRendering());
+      return {
+        loaded: partial.length,
+        keys: keys.map((key) => ({ ...key, rms: rms(pcm, key.at + 0.03, key.at + 0.08) })),
+      };
+    }
+
+    const fast = await fastPassage();
+    const pedal = [];
+    for (const depth of [0, 0.45, 1]) pedal.push(await halfPedal(depth));
+    return { fast, pedal, partial: await partialBank() };
+  });
+
+  const { fast, pedal, partial } = results;
+  const ratios = pedal.slice(1).map(({ decay }, index) => decay / pedal[index].decay);
+  console.log(`快弹峰值 ${fast.peak.toFixed(6)}，${fast.windows} 个事件窗口最大差分/RMS ${fast.worstClick.ratio.toFixed(3)}（${fast.worstClick.time.toFixed(3)} s）`);
+  console.log(`踏板 -40 dB 衰减 ${pedal.map(({ depth, decay }) => `d=${depth}: ${decay.toFixed(3)} s`).join("，")}，相邻倍率 ${ratios.map((ratio) => ratio.toFixed(3)).join(" / ")}`);
+  console.log(`半量采样 ${partial.loaded} 条，${partial.keys.map(({ midi, rates, oscillators, rms }) => `${midi === 21 ? "A0" : "C8"}: rate=[${rates.map((rate) => rate.toFixed(6)).join(", ")}], 振荡器=${oscillators}, RMS=${rms.toFixed(6)}`).join("；")}`);
+
+  assert.ok(fast.peak > 0 && fast.peak <= 1, "快弹峰值须处于 (0, 1.0]");
+  assert.ok(fast.worstClick.ratio <= 8, "释放与淘汰的样本差分不得超过局部 RMS 的 8 倍");
+  assert.ok(pedal.every(({ reference, decay, settled }) => reference > 0 && decay > 0 && settled),
+    "三档踏板都须测得从有效参考电平衰减 40 dB 的时间");
+  assert.ok(ratios.every((ratio) => ratio >= 1.5), "踏板衰减时间须严格递增且相邻倍率 ≥ 1.5");
+  const [a0, c8] = partial.keys;
+  assert.ok(a0.rms > 0 && a0.rates.length > 0 && a0.oscillators === 0 && c8.rms > 0 && c8.oscillators > 0,
+    "半量采样时 A0 须使用邻键采样，C8 须使用合成回退");
+  const minRate = Math.fround(2 ** (-3 / 12));
+  const maxRate = Math.fround(2 ** (3 / 12));
+  assert.ok(partial.keys.flatMap(({ rates }) => rates).every((rate) => rate >= minRate && rate <= maxRate),
+    "采样变调须在 ±3 个半音内");
+} finally {
+  await browser.close();
+}
