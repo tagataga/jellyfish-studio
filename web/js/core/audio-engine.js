@@ -624,6 +624,12 @@ export class PianoAudioEngine {
 
     const nodes = [];
     let duration = 0;
+    // 滤除基频以下的采样底噪，避免低通制音后底噪主导尾音。
+    const rumbleFilter = ctx.createBiquadFilter();
+    rumbleFilter.type = "highpass";
+    rumbleFilter.frequency.value = midiToFreq(midi, this.tuningA4) * 0.5;
+    rumbleFilter.Q.value = -3;
+    rumbleFilter.connect(toneFilter);
     for (const part of mix) {
       const src = ctx.createBufferSource();
       src.buffer = part.buffer;
@@ -631,7 +637,7 @@ export class PianoAudioEngine {
       const layerGain = ctx.createGain();
       layerGain.gain.value = part.weight * part.calibration;
       src.connect(layerGain);
-      layerGain.connect(toneFilter);
+      layerGain.connect(rumbleFilter);
       src.start(now);
       nodes.push(src);
       duration = Math.max(duration, part.buffer.duration / part.playbackRate);
