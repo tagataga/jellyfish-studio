@@ -111,15 +111,30 @@ try {
   });
   await page.addInitScript(() => {
     window.audioStarts = 0;
-    const start = AudioScheduledSourceNode.prototype.start;
-    AudioScheduledSourceNode.prototype.start = function (...args) {
-      const result = start.apply(this, args);
-      window.audioStarts += 1;
-      return result;
-    };
+    // 采样节点重写了 start()，振荡器则继承基类的 start()。
+    for (const prototype of [AudioBufferSourceNode.prototype, AudioScheduledSourceNode.prototype]) {
+      const start = prototype.start;
+      prototype.start = function (...args) {
+        const result = start.apply(this, args);
+        window.audioStarts += 1;
+        return result;
+      };
+    }
   });
   page.setDefaultTimeout(8000);
   await page.goto(url);
+
+  await check("audio.bufferSourceStart", async () => {
+    const starts = await page.evaluate(() => {
+      const context = new OfflineAudioContext(1, 128, 44100);
+      const source = context.createBufferSource();
+      source.buffer = context.createBuffer(1, 128, 44100);
+      const before = window.audioStarts;
+      source.start();
+      return window.audioStarts - before;
+    });
+    assert.equal(starts, 1, "采样节点启动应计数一次");
+  });
 
   const click = (selector) => page.locator(selector).click();
   const countStarts = () => page.evaluate(() => window.audioStarts);
