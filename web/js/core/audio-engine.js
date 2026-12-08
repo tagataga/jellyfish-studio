@@ -642,7 +642,7 @@ export class PianoAudioEngine {
   _trackVoice(midi, startAt, endAt, peakGain, decayTime, nodes, output) {
     const voice = {
       midi, startAt, endAt, peakGain, decayTime, nodes, ...output,
-      closedCutoff: midiToFreq(midi, this.tuningA4) * 0.35,
+      closedCutoff: midiToFreq(midi, this.tuningA4) * 0.15,
       keyUpAt: Infinity,
       retireAt: Infinity,
       damping: [],
