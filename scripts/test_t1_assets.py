@@ -5,6 +5,7 @@ import hashlib
 import io
 import sys
 import unittest
+import wave
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -36,6 +37,75 @@ class SampleTests(unittest.TestCase):
 
         self.assertEqual(result, 1, report.getvalue())
         self.assertRegex(report.getvalue(), r"mf/Eb4: .*C4.*3\.6 LU")
+
+    def test_audition_rejects_non_wav_path_even_if_it_does_not_exist(self):
+        with TemporaryDirectory() as temp, patch.object(samples, "run_ffmpeg", side_effect=self.render_wav) as render:
+            target = Path(temp) / "settings.toml"
+            with self.assertRaisesRegex(ValueError, r"\.wav"):
+                samples.render_audition("ffmpeg", target)
+            render.assert_not_called()
+            self.assertFalse(target.exists())
+
+    def test_audition_does_not_replace_an_existing_file_by_default(self):
+        with TemporaryDirectory() as temp, patch.object(samples, "run_ffmpeg", side_effect=self.render_wav):
+            target = Path(temp) / "audition.WAV"
+            samples.render_audition("ffmpeg", target)
+            original = target.read_bytes()
+            with self.assertRaisesRegex(FileExistsError, "--overwrite-audition"):
+                samples.render_audition("ffmpeg", target)
+            self.assertEqual(target.read_bytes(), original)
+
+    def test_audition_preserves_file_created_during_render(self):
+        with TemporaryDirectory() as temp:
+            target = Path(temp) / "audition.wav"
+
+            def render(*args):
+                target.write_bytes(b"created during render")
+                self.render_wav(*args)
+
+            with patch.object(samples, "run_ffmpeg", side_effect=render):
+                with self.assertRaises(FileExistsError):
+                    samples.render_audition("ffmpeg", target)
+            self.assertEqual(target.read_bytes(), b"created during render")
+
+    def test_audition_cli_overwrites_only_a_valid_wav_with_explicit_flag(self):
+        for valid_wav in (False, True):
+            with self.subTest(valid_wav=valid_wav), TemporaryDirectory() as temp:
+                target = Path(temp) / "audition.wav"
+                if valid_wav:
+                    self.render_wav(target)
+                else:
+                    target.write_bytes(b"RIFF\x00\x00\x00\x00WAVE")
+                original = target.read_bytes()
+                report = io.StringIO()
+
+                def render(*args):
+                    self.render_wav(*args, frames=b"\x01\x00")
+
+                with (
+                    patch.object(sys, "argv", ["check_samples.py", "--audition", str(target), "--overwrite-audition"]),
+                    patch.object(samples, "scan_samples", return_value=[]),
+                    patch.object(samples, "ffmpeg_executable"),
+                    patch.object(samples, "run_ffmpeg", side_effect=render),
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(report),
+                ):
+                    result = samples.main()
+
+                if valid_wav:
+                    self.assertEqual(result, 0, report.getvalue())
+                    with wave.open(str(target)) as wav:
+                        self.assertEqual(wav.readframes(1), b"\x01\x00")
+                else:
+                    self.assertEqual(result, 1, report.getvalue())
+                    self.assertIn("WAV", report.getvalue())
+                    self.assertEqual(target.read_bytes(), original)
+
+    @staticmethod
+    def render_wav(*args, frames=b"\x00\x00"):
+        with wave.open(str(args[-1]), "wb") as wav:
+            wav.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            wav.writeframes(frames)
 
 
 class DemoTests(unittest.TestCase):

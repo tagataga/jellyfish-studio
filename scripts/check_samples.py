@@ -5,10 +5,13 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import math
+import os
 import re
+import stat as file_stat
 import subprocess
 import sys
-from os.path import abspath
+import wave
+from os.path import abspath, samestat
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -58,7 +61,31 @@ def measure(executable: str, path: Path) -> tuple[float, list[str]]:
     return loudness, errors
 
 
-def render_audition(executable: str, target: Path) -> None:
+def write_audition(wav: Path, destination: Path, overwrite: bool) -> None:
+    try:
+        # Publish the finished file atomically without replacing an existing entry.
+        os.link(wav, destination)
+        return
+    except FileExistsError as exc:
+        if not overwrite:
+            raise FileExistsError(f"Output already exists: {destination}; use --overwrite-audition for a WAV file") from exc
+
+    if not file_stat.S_ISREG(destination.lstat().st_mode):
+        raise ValueError(f"Output must be a regular WAV file to overwrite: {destination}")
+    try:
+        with destination.open("rb") as existing, wave.open(existing):
+            validated = os.fstat(existing.fileno())
+    except (EOFError, wave.Error) as exc:
+        raise ValueError(f"Output is not a readable PCM WAV file: {destination}") from exc
+    current = destination.lstat()
+    if not samestat(validated, current) or validated.st_mtime_ns != current.st_mtime_ns:
+        raise ValueError(f"Output changed during WAV validation: {destination}")
+    wav.replace(destination)
+
+
+def render_audition(executable: str, target: Path, *, overwrite: bool = False) -> None:
+    if target.suffix.lower() != ".wav":
+        raise ValueError(f"Audition output must use the .wav extension: {target}")
     published = ROOT / "web"
     try:
         published_root = published.resolve()
@@ -66,7 +93,7 @@ def render_audition(executable: str, target: Path) -> None:
         resolved_target = target.resolve()
     except RuntimeError as exc:
         raise ValueError(f"Cannot resolve audition output path {target}: {exc}") from exc
-    # replace() writes the directory entry, even if it is a symlink.
+    # Check both the destination directory entry and any symlink target.
     if (Path(abspath(target)).is_relative_to(published)
             or destination.is_relative_to(published_root)
             or resolved_target.is_relative_to(published_root)):
@@ -85,14 +112,17 @@ def render_audition(executable: str, target: Path) -> None:
         wav = Path(temp) / "audition.wav"
         run_ffmpeg(executable, "-loglevel", "error", *inputs,
                    "-filter_complex", ";".join(filters), "-map", "[out]", "-c:a", "pcm_s16le", str(wav))
-        wav.replace(destination)
+        write_audition(wav, destination, overwrite)
     print(f"Audition WAV: {target}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--audition", type=Path, help="write nine clips in note-then-layer order")
+    parser.add_argument("--audition", type=Path, help="write nine clips in note-then-layer order to a .wav file")
+    parser.add_argument("--overwrite-audition", action="store_true", help="allow replacing an existing PCM WAV file")
     args = parser.parse_args()
+    if args.overwrite_audition and args.audition is None:
+        parser.error("--overwrite-audition requires --audition")
     try:
         entries = scan_samples()
         executable = ffmpeg_executable()
@@ -135,7 +165,7 @@ def main() -> int:
             failures.extend(f"{layer}/{name}: {error}" for error in errors)
     if args.audition:
         try:
-            render_audition(executable, args.audition)
+            render_audition(executable, args.audition, overwrite=args.overwrite_audition)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             failures.append(f"Audition: {exc}")
     for error in failures:
