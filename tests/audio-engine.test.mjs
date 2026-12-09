@@ -25,10 +25,12 @@ test("sample lookup chooses the closest key and includes the three-semitone boun
   const bank = [sample(57), sample(64)];
   assert.deepEqual(lookupSampleLayer(bank, 60), {
     buffer: bank[0].buffer,
+    sampleGain: 1,
     playbackRate: 2 ** (3 / 12),
   });
   assert.deepEqual(lookupSampleLayer([sample(63), ...bank.slice(1)], 60), {
     buffer: { midi: 63 },
+    sampleGain: 1,
     playbackRate: 2 ** (-3 / 12),
   });
   assert.equal(lookupSampleLayer([sample(56), sample(64)], 60), null);

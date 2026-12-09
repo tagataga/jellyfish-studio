@@ -3,12 +3,14 @@
 //
 //   node scripts/check-deploy.mjs --url https://<preview>.pages.dev/
 //
-// 检查项：首页 200 HTML；assets/samples/v1/manifest.json 条目数与 URL 集合与本地清单一致；
-// pp/mf/ff 各取一个确定性采样与一个示范 .mid 为 public, max-age=31536000, immutable；
+// 检查项：首页 200 HTML；assets/samples/v2-iowa-8086/manifest.json 条目数与 URL 集合与本地清单一致；
+// 逐一核对 146 个 MP3 的 SHA-256、类型及 immutable，另检查示范 .mid 缓存；
 // /sw.js 200 JS 且 no-cache；首页引用的第一方 CSS/脚本/图标/manifest 全部 GET 200 且类型正确。
 // 任一项失败打印确切路径与原因并以非 0 退出。零依赖（仅用内置 fetch）。
 
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { validateIowaAssets } from "./verify-iowa-assets.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -138,13 +140,17 @@ for (const href of links) {
 }
 
 // ---------- 3. 采样清单：与本地清单核对条目数与 URL 集合 ----------
-const localManifest = JSON.parse(await readFile(path.join(webRoot, "assets/samples/v1/manifest.json"), "utf8"));
-const remoteManifestUrl = new URL("assets/samples/v1/manifest.json", base);
+const { rows: localManifest } = validateIowaAssets(webRoot);
+const manifestBytes = await readFile(path.join(webRoot, "assets/samples/v2-iowa-8086/manifest.json"));
+const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+const remoteManifestUrl = new URL("assets/samples/v2-iowa-8086/manifest.json", base);
 let remoteManifest;
 try {
   const response = await get(remoteManifestUrl.href);
   checkContentType(remoteManifestUrl.href, response, ".json");
-  remoteManifest = await response.json();
+  const body = Buffer.from(await response.arrayBuffer());
+  if (!body.equals(manifestBytes)) throw new Error("Manifest SHA-256 differs from approved Iowa release");
+  remoteManifest = JSON.parse(body.toString("utf8"));
   if (!Array.isArray(remoteManifest)) throw new Error("不是数组");
 } catch (error) {
   record(remoteManifestUrl.href, error.message);
@@ -165,14 +171,25 @@ if (remoteManifest) {
   }
 }
 
-// ---------- 4. 缓存头：确定性 pp/mf/ff 采样 + 一个示范 .mid ----------
+// ---------- 4. 全部采样的哈希与缓存头 + 一个示范 MIDI ----------
 const immutable = ["public", "max-age=31536000", "immutable"];
-const deterministicSample = (layer) => {
-  const entries = localManifest.filter((e) => e.layer === layer);
-  return entries.length ? entries[0].url : null;
-};
-const sampleTargets = ["pp", "mf", "ff"].map(deterministicSample).filter(Boolean);
-for (const url of [...sampleTargets, "assets/demos/ravel_pavane.mid"]) {
+let next = 0;
+await Promise.all(Array.from({length: 5}, async () => {
+  while (next < localManifest.length) {
+    const row = localManifest[next++];
+    const url = new URL(row.url, base);
+    try {
+      const response = await get(url.href);
+      checkContentType(url.href, response, ".mp3");
+      checkCacheControl(url.href, response, immutable);
+      const body = Buffer.from(await response.arrayBuffer());
+      if (body.length !== row.bytes || sha256(body) !== row.sha256) {
+        throw new Error("Approved MP3 SHA-256 or byte count mismatch");
+      }
+    } catch (error) { record(url.href, error.message); }
+  }
+}));
+for (const url of ["assets/demos/ravel_pavane.mid"]) {
   const resolved = new URL(url, base);
   try {
     const response = await get(resolved.href);

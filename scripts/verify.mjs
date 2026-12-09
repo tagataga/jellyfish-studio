@@ -7,6 +7,7 @@
 //   node scripts/verify.mjs --task T7 --base <ref> --json out.json --screens <dir> --browsers chromium,firefox,webkit
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
+import { ASSET_ROOT, validateIowaAssets } from "./verify-iowa-assets.mjs";
 import {
   ROOT, STEPS, abs, atLeast, currentStepId, git, gitTry, lines, loadState, matchAny, node,
   protectedPatterns, resolveBase, scopePatterns, stepIndex, stepOf, revParse,
@@ -187,35 +188,18 @@ const changed = [
   add("H1", "新增 innerHTML（须确认未写入用户字符串）", added.length ? warn(added.join("\n")) : pass("无新增"));
 }
 
-// ---------- 9. 资产不变量（T1 起） ----------
+// ---------- 9. Iowa release asset invariants ----------
 {
-  const dir = abs("web/assets/samples/v1");
-  if (!existsSync(dir)) add("A1", "采样 30/88/30、清单一致、总量 <10MB", id === "T1" ? skip("资产尚未生成（handoff finish T1 时生成）") : fail("web/assets/samples/v1 不存在"));
-  else {
-    const want = { pp: 30, mf: 88, ff: 30 };
-    const msg = [];
-    let total = 0, count = 0;
-    for (const [layer, n] of Object.entries(want)) {
-      const d = path.join(dir, layer);
-      const files = existsSync(d) ? readdirSync(d).filter((f) => f.endsWith(".mp3")) : [];
-      if (files.length !== n) msg.push(`${layer}：${files.length} 个（应为 ${n}）`);
-      for (const f of files) {
-        const sz = statSync(path.join(d, f)).size;
-        total += sz;
-        count++;
-        if (sz >= 25 * 1024 * 1024) msg.push(`${layer}/${f} ≥ 25MiB`);
-      }
-    }
-    if (total >= 10 * 1000 * 1000) msg.push(`总量 ${(total / 1e6).toFixed(2)} MB ≥ 10 MB`);
+  const label = "Iowa 28/88/30, 146 SHA-256 checked MP3s, ≤ 13 MB";
+  if (id === "T1" && !existsSync(abs(path.join("web", ASSET_ROOT)))) {
+    add("A1", label, skip("Iowa release pack has not been staged"));
+  } else {
     try {
-      const m = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8"));
-      if (m.length !== count) msg.push(`manifest 条目 ${m.length} ≠ 磁盘文件 ${count}`);
-      const missing = m.filter((e) => !existsSync(abs(path.posix.join("web", e.url.replace(/^\.?\//, "")))));
-      if (missing.length) msg.push(`manifest 指向不存在的文件：${missing.slice(0, 5).map((e) => e.url).join(", ")}`);
-    } catch (e) {
-      msg.push(`manifest.json 读取失败：${e.message}`);
+      const { rows, bytes } = validateIowaAssets(abs("web"));
+      add("A1", label, pass(`${rows.length} files, ${(bytes / 1e6).toFixed(2)} MB`));
+    } catch (error) {
+      add("A1", label, fail(error.message));
     }
-    add("A1", "采样 30/88/30、清单一致、总量 <10MB", msg.length ? fail(msg.join("\n")) : pass(`${count} 个文件，${(total / 1e6).toFixed(2)} MB`));
   }
 }
 

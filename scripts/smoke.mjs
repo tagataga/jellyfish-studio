@@ -575,10 +575,10 @@ try {
       await tab.locator("#audio-enter").click();
       await tab.waitForFunction(() => Boolean(navigator.serviceWorker?.controller), null, { timeout: 20000 });
       const media = await tab.evaluate(async () =>
-        (await (await fetch("assets/samples/v1/manifest.json")).json()).map(row => row.url));
+        (await (await fetch("assets/samples/v2-iowa-8086/manifest.json")).json()).map(row => row.url));
       assert.equal(media.length > 100, true, "expected complete sample manifest");
       await tab.waitForFunction(async paths => {
-        const cache = await caches.open("jf-samples-v1");
+        const cache = await caches.open("jf-samples-v2-iowa-8086");
         const cached = new Set((await cache.keys()).map(req => req.url));
         return paths.every(path => cached.has(new URL(path, location.href).href));
       }, media, { timeout: 30000, polling: 250 });

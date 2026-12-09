@@ -19,7 +19,7 @@ try {
 
   const results = await page.evaluate(async () => {
     const { AudioEngine } = await import("/js/core/audio-engine.js");
-    const manifestResponse = await fetch("/assets/samples/v1/manifest.json");
+    const manifestResponse = await fetch("/assets/samples/v2-iowa-8086/manifest.json");
     if (!manifestResponse.ok) throw new Error(`采样清单加载失败：HTTP ${manifestResponse.status}`);
     const manifest = await manifestResponse.json();
     const rate = 44100;

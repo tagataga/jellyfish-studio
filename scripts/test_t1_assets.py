@@ -108,7 +108,7 @@ class SampleTests(unittest.TestCase):
             report = io.StringIO()
             entries = [{"layer": "pp", "name": "C1", "midi": 24}]
             with (
-                patch.object(sys, "argv", ["check_samples.py", "--audition", str(target)]),
+                patch.object(sys, "argv", ["check_samples.py", "--legacy-t1", "--audition", str(target)]),
                 patch.object(samples, "SAMPLES", sample_root),
                 patch.object(samples, "scan_samples", return_value=entries),
                 contextlib.redirect_stdout(io.StringIO()),
@@ -134,7 +134,7 @@ class SampleTests(unittest.TestCase):
             return levels[path.stem], []
 
         with (
-            patch.object(sys, "argv", ["check_samples.py"]),
+            patch.object(sys, "argv", ["check_samples.py", "--legacy-t1"]),
             patch.object(samples, "scan_samples", return_value=entries),
             patch.object(samples, "ffmpeg_executable"),
             patch.object(samples, "measure", side_effect=measure),
@@ -188,7 +188,7 @@ class SampleTests(unittest.TestCase):
                 self.render_wav(*args, frames=b"\x01\x00")
 
             with (
-                patch.object(sys, "argv", ["check_samples.py", "--audition", str(target)]),
+                patch.object(sys, "argv", ["check_samples.py", "--legacy-t1", "--audition", str(target)]),
                 patch.object(samples, "ROOT", root),
                 patch.object(samples, "scan_samples", return_value=[]),
                 patch.object(samples, "ffmpeg_executable"),
@@ -227,7 +227,7 @@ class SampleTests(unittest.TestCase):
                     self.render_wav(*args, frames=b"\x01\x00")
 
                 with (
-                    patch.object(sys, "argv", ["check_samples.py", "--audition", str(target), "--overwrite-audition"]),
+                    patch.object(sys, "argv", ["check_samples.py", "--legacy-t1", "--audition", str(target), "--overwrite-audition"]),
                     patch.object(samples, "scan_samples", return_value=[]),
                     patch.object(samples, "ffmpeg_executable"),
                     patch.object(samples, "run_ffmpeg", side_effect=render),
@@ -261,7 +261,7 @@ class SampleTests(unittest.TestCase):
                     target.write_bytes(original)
                     report = io.StringIO()
                     with (
-                        patch.object(sys, "argv", ["check_samples.py", "--audition", str(target)]),
+                        patch.object(sys, "argv", ["check_samples.py", "--legacy-t1", "--audition", str(target)]),
                         patch.object(samples, "ROOT", root),
                         patch.object(samples, "scan_samples", return_value=[]),
                         patch.object(samples, "ffmpeg_executable"),
@@ -294,7 +294,7 @@ class SampleTests(unittest.TestCase):
                     target.write_bytes(original)
                     report = io.StringIO()
                     with (
-                        patch.object(sys, "argv", ["check_samples.py", "--audition", str(target)]),
+                        patch.object(sys, "argv", ["check_samples.py", "--legacy-t1", "--audition", str(target)]),
                         patch.object(samples, "ROOT", root),
                         patch.object(samples, "scan_samples", return_value=[]),
                         patch.object(samples, "ffmpeg_executable"),

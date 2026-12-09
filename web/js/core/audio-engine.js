@@ -33,6 +33,7 @@ export function lookupSampleLayer(bank, midi, tuningA4 = 440) {
   if (distance > 3) return null;
   return {
     buffer: nearest.buffer,
+    sampleGain: nearest.sampleGain ?? 1,
     playbackRate: Math.pow(2, (midi - nearest.midi) / 12) * (tuningA4 / 440),
   };
 }
@@ -119,7 +120,7 @@ export function sampleTier(device = globalThis.navigator, display = globalThis.s
 
 export function sampleWaves(sampleList, tier) {
   const waves = [[], [], []];
-  for (const { name, url, layer = "mf" } of sampleList) {
+  for (const { name, url, layer = "mf", gainDb = 0 } of sampleList) {
     const midi = noteNameToMidi(name);
     if (midi === null || !url) continue;
     const bank = layer === "pp" || layer === "ff" ? layer : "mf";
@@ -127,7 +128,7 @@ export function sampleWaves(sampleList, tier) {
     if (tier === "lean" && bank === "mf" && !anchor) continue;
     const centralAnchor = anchor && midi >= 48 && midi < 84;
     const wave = bank !== "mf" ? 2 : centralAnchor ? 0 : 1;
-    waves[wave].push({ midi, layer: bank, url });
+    waves[wave].push({ midi, layer: bank, url, gainDb });
   }
   return waves;
 }
@@ -230,6 +231,7 @@ export class PianoAudioEngine extends EventTarget {
       mf: new Map(),
       ff: new Map(),
     };
+    this.sampleGains = new WeakMap();
     this.sampleLayerBanks = {
       pp: [],
       mf: [],
@@ -448,7 +450,7 @@ export class PianoAudioEngine extends EventTarget {
     const l = this.sampleLayers[layer] ? layer : "mf";
     this.sampleLayers[l].set(midi, buffer);
     this.sampleLayerBanks[l] = Array.from(this.sampleLayers[l].entries())
-      .map(([m, buf]) => ({ midi: m, buffer: buf }))
+      .map(([m, buf]) => ({ midi: m, buffer: buf, sampleGain: this.sampleGains.get(buf) ?? 1 }))
       .sort((a, b) => a.midi - b.midi);
     if (l === "mf") {
       this.sampleBank = this.sampleLayerBanks.mf;
@@ -489,7 +491,7 @@ export class PianoAudioEngine extends EventTarget {
       return ctx.decodeAudioData(await res.arrayBuffer());
     };
 
-    const loadOne = async ({ midi, layer, url }) => {
+    const loadOne = async ({ midi, layer, url, gainDb }) => {
       let buffer;
       const beforeUnlock = ctx.state !== "running" && !("startRendering" in ctx);
       try {
@@ -509,6 +511,9 @@ export class PianoAudioEngine extends EventTarget {
           });
         }
         buffer = await decode(url);
+      }
+      if (layer === "pp" && ((midi === 27 && gainDb === 6) || (midi === 33 && gainDb === 8))) {
+        this.sampleGains.set(buffer, 10 ** (gainDb / 20));
       }
       this._registerDecodedSample(midi, buffer, layer);
       this._emitStatus();
@@ -714,7 +719,7 @@ export class PianoAudioEngine extends EventTarget {
       src.buffer = part.buffer;
       src.playbackRate.value = part.playbackRate;
       const layerGain = ctx.createGain();
-      layerGain.gain.value = part.weight * part.calibration;
+      layerGain.gain.value = part.weight * part.calibration * (midi >= 24 && midi <= 36 && part.layer === "pp" ? (part.sampleGain ?? 1) : 1);
       src.connect(layerGain);
       layerGain.connect(rumbleFilter);
       src.start(now);

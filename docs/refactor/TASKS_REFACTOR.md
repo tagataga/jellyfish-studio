@@ -206,3 +206,8 @@
 - [T7 审查第1轮·一般] web/js/core/keyboard-geometry.js：步骤操作 1 要求在 keyboard-geometry.js 导出迟滞参数与 45ms 邻键冷却常量，当前两者仅内联定义在 pairLimit 与 hitTest 内，未作为命名常量导出。（将白-白/黑-白缝迟滞阈值、像素下限与 45ms 冷却时间提取并 export 为只读常量。）
 - [T7 审查第1轮·建议] web/js/ui/keyboard-view.js：_refreshGeometry() 在每次 scroller 的 scroll 事件中都会执行两次 querySelectorAll 并为全部 88 个键重复写入静态字符串 var(--black-h) / var(--key-h)，可减少不必要的滚动期 DOM 遍历与样式写入。（将 key.style.height 的 var(--key-h) / var(--black-h) 赋值移至 _buildKeyRangeTrack 建键时一次性完成。）
 - [T7 审查第1轮·建议] scripts/perf.mjs：scripts/perf.mjs 仅对壳层 pointerdown 与 pointermove 监听打 performance.mark，未覆盖同属红线 6 热路径的 pointerup。（在 scripts/perf.mjs 的监听包装条件中补充 pointerup，并将其纳入强制回流区间检查。）
+
+
+### T11 发布采样定版记录
+
+用户试听确认以 8086/旧 8091 的 146 个 MP3 原始字节为准。正式入口为 `web/assets/samples/v2-iowa-8086/`，旧 T1 30/88/30 单声道说明只适用于历史阶段。A1 逐文件核对 28/88/30、13,000,000 字节上限、声源元数据和 MP3 SHA-256；`check_samples.py` 按定版检查双声道、起音、尾音、绝对响度与削波，而不把相邻音强行归一。旧 T1 模式只在显式 `--legacy-t1` 时启用。未经审批不得原地替换该版本的任何 MP3。

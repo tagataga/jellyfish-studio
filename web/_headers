@@ -1,4 +1,4 @@
-/assets/samples/v1/*
+/assets/samples/v2-iowa-8086/*
   Cache-Control: public, max-age=31536000, immutable
 /assets/demos/*
   Cache-Control: public, max-age=31536000, immutable

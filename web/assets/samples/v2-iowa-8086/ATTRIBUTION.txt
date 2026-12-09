@@ -1,0 +1,8 @@
+University of Iowa Musical Instrument Samples (MIS), Steinway Model B.
+Recordings: Lawrence Fritts and University of Iowa Electronic Music Studios.
+Official use statement: https://theremin.music.uiowa.edu/MIS.html
+Official piano inventory: https://theremin.music.uiowa.edu/MISpiano.html
+See manifest.json for every original AIFF URL, input SHA-256 and delivered MP3 SHA-256.
+The 58 pp/ff outputs were verified against the historical encoder audio frames.
+The 88 mf outputs were verified against the historical input and output hashes.
+The audio is preserved byte-for-byte from the approved 8086 reference.

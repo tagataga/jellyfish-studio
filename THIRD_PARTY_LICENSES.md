@@ -2,7 +2,9 @@
 
 ## University of Iowa Musical Instrument Samples（Iowa MIS）
 
-University of Iowa Electronic Music Studios / Lawrence Fritts。官方 [使用说明](https://theremin.music.uiowa.edu/MIS.html) 允许在项目中使用其录音。公开包使用版本化的 `web/assets/samples/v1/`；构建入口 `scripts/build_steinway_samples.py` 指向 Iowa 原始 AIFF，转换、分层响度调整，必要时用邻近的同层采样移调。不要把另一个本地试听包或第三方转存站的 MP3 当作相同来源包。在远程发布前，对实际上传的三层文件及清单重新核对来源，并保留已试听版本之间的区别。
+University of Iowa Electronic Music Studios / Lawrence Fritts. The [official use statement](https://theremin.music.uiowa.edu/MIS.html) permits use of the recordings in projects without restrictions. The [Steinway B piano inventory](https://theremin.music.uiowa.edu/MISpiano.html) lists the source AIFF recordings.
+
+The official app uses the approved 8086 set byte-for-byte: 146 stereo, 44.1 kHz MP3s (28 pp / 88 mf / 30 ff), 12,152,165 bytes. [The manifest](web/assets/samples/v2-iowa-8086/manifest.json) gives each AIFF name, official URL and SHA-256, each published MP3 SHA-256 and byte count, and any pitch substitution. The 58 pp/ff MP3s were authenticated by reproducing every MP3 audio frame using the historical recipe; the 88 mf entries were matched to the historical build's output and input SHA-256 records. E♭1 pp +6 dB and A1 pp +8 dB are player gains, not new encodes. The older mono T1 builder is historical and must not replace this release bank.
 
 ## ASAP Dataset 示范 MIDI
 
