@@ -226,14 +226,34 @@ async function bootstrap() {
     }
   }
 
-  // 首次用户交互解锁 AudioContext
-  const unlockOnce = () => {
-    audio.unlock();
-    window.removeEventListener("pointerdown", unlockOnce, true);
-    window.removeEventListener("keydown", unlockOnce, true);
+  if (navigator.audioSession) navigator.audioSession.type = "playback";
+  audio.addEventListener("audio:status", ({ detail }) => {
+    window.dispatchEvent(new CustomEvent("audio:status", { detail }));
+  });
+  const resumeAudio = () => audio.ensureRunning();
+  for (const type of ["pointerup", "touchend", "click", "keydown"]) {
+    window.addEventListener(type, resumeAudio, true);
+  }
+  const panic = () => {
+    midi.stopDemo();
+    audio.allNotesOff();
   };
-  window.addEventListener("pointerdown", unlockOnce, true);
-  window.addEventListener("keydown", unlockOnce, true);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) panic();
+    else resumeAudio();
+  });
+  window.addEventListener("pagehide", panic);
+  window.addEventListener("blur", panic);
+
+  const entry = document.getElementById("audio-entry");
+  entry.addEventListener("cancel", (event) => event.preventDefault());
+  entry.addEventListener("keydown", (event) => event.stopPropagation());
+  entry.addEventListener("keyup", (event) => event.stopPropagation());
+  document.getElementById("audio-enter").addEventListener("click", () => {
+    audio.enterPerformance();
+    entry.close();
+  });
+  entry.showModal();
 
   loadSamples().catch((error) => console.error("施坦威采样加载失败", error));
   window.setTimeout(() => keyboardView.centerMiddleC(false), 120);

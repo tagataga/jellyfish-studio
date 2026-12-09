@@ -111,11 +111,15 @@ try {
   });
   await page.addInitScript(() => {
     window.audioStarts = 0;
+    window.silentEntryFrames = [];
     // 采样节点重写了 start()，振荡器则继承基类的 start()。
     for (const prototype of [AudioBufferSourceNode.prototype, AudioScheduledSourceNode.prototype]) {
       const start = prototype.start;
       prototype.start = function (...args) {
         const result = start.apply(this, args);
+        if (this.buffer?.length === 1) {
+          window.silentEntryFrames.push(this.buffer.getChannelData(0)[0]);
+        }
         window.audioStarts += 1;
         return result;
       };
@@ -182,6 +186,14 @@ try {
     await down.waitFor({ state: "detached" });
   }
 
+  await check("audio.entry", async () => {
+    const entry = page.locator("#audio-entry");
+    await entry.waitFor({ state: "visible" });
+    assert.match(await entry.textContent(), /静音开关/);
+    await entry.getByRole("button", { name: "轻触进入演奏台" }).click();
+    await entry.waitFor({ state: "hidden" });
+    assert.deepEqual(await page.evaluate(() => window.silentEntryFrames), [0]);
+  });
   await check("S1.single", () => checkKeyboard("zoom"));
   await check("S1.dual", () => checkKeyboard("dual88"));
   await check("S1.splitGlissVelocity", async () => {

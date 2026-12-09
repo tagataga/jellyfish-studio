@@ -111,6 +111,27 @@ function isMobileDevice() {
     (device?.platform === "MacIntel" && device.maxTouchPoints > 1);
 }
 
+export function sampleTier(device = globalThis.navigator, display = globalThis.screen) {
+  return device?.deviceMemory <= 4 ||
+    (device?.maxTouchPoints > 0 && Math.min(display.width, display.height) < 900)
+    ? "lean" : "full";
+}
+
+export function sampleWaves(sampleList, tier) {
+  const waves = [[], [], []];
+  for (const { name, url, layer = "mf" } of sampleList) {
+    const midi = noteNameToMidi(name);
+    if (midi === null || !url) continue;
+    const bank = layer === "pp" || layer === "ff" ? layer : "mf";
+    const anchor = (midi - 21) % 3 === 0;
+    if (tier === "lean" && bank === "mf" && !anchor) continue;
+    const centralAnchor = anchor && midi >= 48 && midi < 84;
+    const wave = bank !== "mf" ? 2 : centralAnchor ? 0 : 1;
+    waves[wave].push({ midi, layer: bank, url });
+  }
+  return waves;
+}
+
 export function midiToFreq(midi, tuningA4 = 440) {
   return tuningA4 * Math.pow(2, (midi - 69) / 12);
 }
@@ -182,8 +203,9 @@ const SPACE_PRESETS = {
   hall: { label: "音乐厅", wetScale: 1.85 },
 };
 
-export class PianoAudioEngine {
+export class PianoAudioEngine extends EventTarget {
   constructor({ context = null } = {}) {
+    super();
     this.ctx = context;
     this.masterGain = null;
     this.dryGain = null;
@@ -215,7 +237,8 @@ export class PianoAudioEngine {
     };
     this.sampleBank = [];
     this.sampleMap = this.sampleLayers.mf;
-    this._pendingRawBuffers = new Map(); // `${layer}:${midi}` -> { layer, midi, raw }
+    this.tier = sampleTier();
+    this.sampleTotal = 0;
     this.samplesLoaded = false;
     this._loadingPromise = null;
     this.lastDynamicLayer = "mf";
@@ -227,6 +250,14 @@ export class PianoAudioEngine {
       this.ctx = new AudioCtx();
     }
     if (!this.masterGain) {
+      if (!("startRendering" in this.ctx)) {
+        this.ctx.onstatechange = () => {
+          this._emitStatus();
+          if (this.ctx.state === "interrupted" || this.ctx.state === "suspended") {
+            this.ensureRunning();
+          }
+        };
+      }
       // 主输出带轻微柔化压缩，防止和弦削波失真
       const compressor = this.ctx.createDynamicsCompressor();
       compressor.threshold.value = -14;
@@ -258,9 +289,6 @@ export class PianoAudioEngine {
 
       this.noiseBuffer = this._createNoiseBuffer(0.06);
       this._applyProfileGains();
-    }
-    if (this.ctx.state === "suspended" && !("startRendering" in this.ctx)) {
-      this.ctx.resume().catch(() => {});
     }
     return this.ctx;
   }
@@ -338,26 +366,35 @@ export class PianoAudioEngine {
     }
   }
 
-  unlock() {
+  ensureRunning() {
     const ctx = this.ensureContext();
-    if (this._pendingRawBuffers.size > 0) {
-      this._flushPendingDecodes();
+    if (ctx.state !== "running" && ctx.state !== "closed" && !("startRendering" in ctx)) {
+      ctx.resume().catch(() => {}); // 常驻手势监听会在下次用户操作时重试。
     }
     return ctx;
   }
 
-  async _flushPendingDecodes() {
-    if (!this.ctx || this._pendingRawBuffers.size === 0) return;
-    const entries = Array.from(this._pendingRawBuffers.entries());
-    this._pendingRawBuffers.clear();
-    for (const [, item] of entries) {
-      try {
-        const buffer = await this.ctx.decodeAudioData(item.raw.slice(0));
-        this._registerDecodedSample(item.midi, buffer, item.layer);
-      } catch {
-        // ignore single decode failure
-      }
-    }
+  unlock() {
+    return this.ensureRunning();
+  }
+
+  enterPerformance() {
+    const ctx = this.ensureRunning();
+    const silent = ctx.createBufferSource();
+    silent.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+    silent.connect(ctx.destination);
+    silent.start();
+  }
+
+  _emitStatus() {
+    const { pp, mf, ff, total: ready } = this.getLoadedLayerSummary();
+    this.dispatchEvent(new CustomEvent("audio:status", { detail: {
+      state: this.ctx.state,
+      loaded: { pp, mf, ff },
+      total: this.sampleTotal,
+      readyRatio: this.sampleTotal ? ready / this.sampleTotal : 0,
+      tier: this.tier,
+    } }));
   }
 
   _registerDecodedSample(midi, buffer, layer = "mf") {
@@ -394,81 +431,72 @@ export class PianoAudioEngine {
       return this._loadingPromise;
     }
 
-    const layerPriority = { mf: 0, pp: 1, ff: 2 };
-    const jobs = sampleList
-      .map((item) => {
-        const layer = item.layer && this.sampleLayers[item.layer] ? item.layer : "mf";
-        return { midi: noteNameToMidi(item.name), url: item.url, layer };
-      })
-      .filter((x) => x.midi !== null && x.url && !this.sampleLayers[x.layer].has(x.midi))
-      .sort((a, b) => {
-        // 先让核心中音区（C3..C6）的 mf 优先秒开，随后 pp/ff 与两端音区并发跟上
-        const aCore = a.layer === "mf" && a.midi >= 48 && a.midi <= 84 ? 0 : 1;
-        const bCore = b.layer === "mf" && b.midi >= 48 && b.midi <= 84 ? 0 : 1;
-        if (aCore !== bCore) return aCore - bCore;
-        const pa = layerPriority[a.layer] ?? 1;
-        const pb = layerPriority[b.layer] ?? 1;
-        if (pa !== pb) return pa - pb;
-        return Math.abs(a.midi - 60) - Math.abs(b.midi - 60);
-      });
+    const waves = sampleWaves(sampleList, this.tier).map((wave) =>
+      wave.filter(({ midi, layer }) => !this.sampleLayers[layer].has(midi)));
+    const ctx = this.ensureContext();
+    this.sampleTotal = this.getLoadedLayerSummary().total + waves.reduce((n, wave) => n + wave.length, 0);
 
-    if (jobs.length === 0) return this.getLoadedLayerSummary().total;
+    const decode = async (url) => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${url}`);
+      return ctx.decodeAudioData(await res.arrayBuffer());
+    };
+
+    const loadOne = async ({ midi, layer, url }) => {
+      let buffer;
+      const beforeUnlock = ctx.state !== "running" && !("startRendering" in ctx);
+      try {
+        buffer = await decode(url);
+      } catch (error) {
+        if (!beforeUnlock) throw error;
+        // iOS 解锁前若无法解码，只保留任务信息；重试时重新取文件。
+        if (ctx.state !== "running") {
+          await new Promise((resolve) => {
+            const onChange = () => {
+              if (ctx.state === "running") {
+                ctx.removeEventListener("statechange", onChange);
+                resolve();
+              }
+            };
+            ctx.addEventListener("statechange", onChange);
+          });
+        }
+        buffer = await decode(url);
+      }
+      this._registerDecodedSample(midi, buffer, layer);
+      this._emitStatus();
+    };
 
     this._loadingPromise = (async () => {
-      const ctx = this.ensureContext();
-      const total = sampleList.length;
-      let cursor = 0;
-      const concurrency = 6;
-
-      const worker = async () => {
-        while (cursor < jobs.length) {
-          const idx = cursor++;
-          const job = jobs[idx];
-          try {
-            const res = await fetch(job.url);
-            if (!res.ok) continue;
-            const arr = await res.arrayBuffer();
+      for (const wave of waves) {
+        const jobs = wave.values();
+        const worker = async () => {
+          for (const job of jobs) {
             try {
-              const buffer = await ctx.decodeAudioData(arr.slice(0));
-              this._registerDecodedSample(job.midi, buffer, job.layer);
-            } catch {
-              this._pendingRawBuffers.set(`${job.layer}:${job.midi}`, {
-                layer: job.layer,
-                midi: job.midi,
-                raw: arr,
-              });
+              await loadOne(job);
+            } catch (error) {
+              console.warn(`采样加载失败：${job.url}`, error);
             }
-          } catch {
-            // 忽略单个文件网络异常
-          } finally {
-            if (typeof onProgress === "function") {
-              try {
-                onProgress(this.getLoadedLayerSummary(), total);
-              } catch {
-                // ignore
-              }
-            }
+            onProgress?.(this.getLoadedLayerSummary(), this.sampleTotal);
           }
-        }
-      };
-
-      await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, () => worker()));
-      this._loadingPromise = null;
+        };
+        await Promise.all(Array.from({ length: Math.min(4, wave.length) }, worker));
+      }
       return this.getLoadedLayerSummary().total;
     })();
-
-    return this._loadingPromise;
+    try {
+      this._emitStatus();
+      return await this._loadingPromise;
+    } finally {
+      this._loadingPromise = null;
+    }
   }
 
   noteOn(midi, velocity = 0.78, when) {
     if (midi < 21 || midi > 108) return;
-    const ctx = this.ensureContext();
+    const ctx = this.ctx?.state === "running" ? this.ensureContext() : this.ensureRunning();
     const startAt = Math.max(ctx.currentTime, when ?? ctx.currentTime);
     const vel = Math.max(0.08, Math.min(1.0, velocity));
-
-    if (this._pendingRawBuffers.size > 0) {
-      this._flushPendingDecodes();
-    }
 
     this.lastDynamicLayer = vel < VELOCITY_TIERS.ppMax ? "pp" : vel > VELOCITY_TIERS.ffMin ? "ff" : "mf";
     const activeProfile = PROFILES[this.profile] || PROFILES.grand_warm;
