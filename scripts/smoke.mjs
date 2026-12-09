@@ -429,17 +429,19 @@ try {
     const sounding = page.locator('.piano-key[data-midi="60"][data-active="1"]').first();
     await sounding.waitFor({ state: "attached" });
     await click("#stage-jukebox-btn");
+    const seek = async (value) => page.locator("#stage-transport-seek").evaluate((el, ms) => {
+      el.value = String(ms);
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }, value);
+    // Start from a visibly held key, then seek during active playback.
+    await seek(1000);
+    await page.waitForFunction(() => !document.querySelector('.piano-key[data-active="1"]'));
+    assert.equal(await page.locator("#stage-transport-pause").textContent(), "??");
+    await seek(0);
+    await sounding.waitFor({ state: "attached" });
     await click("#stage-transport-pause");
     await page.waitForFunction(() => !document.querySelector('.piano-key[data-active="1"]'));
-    await page.locator("#stage-transport-seek").evaluate(el => {
-      el.value = "1000";
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await page.waitForFunction(() => !document.querySelector('.piano-key[data-active="1"]'));
-    await page.locator("#stage-transport-seek").evaluate(el => {
-      el.value = "0";
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await seek(0);
     await click("#stage-transport-pause");
     await sounding.waitFor({ state: "attached" });
     await page.locator("#stage-transport-tempo").selectOption("1.5");
