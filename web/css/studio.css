@@ -325,14 +325,22 @@ body.view-is-stage.is-pure-stage .workspace-main {
   justify-content: space-between;
   gap: 12px;
   z-index: 3;
-  flex-wrap: wrap;
 }
 
 .stage-chord-zone {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   gap: 2px;
-  min-width: 180px;
+  min-width: 0;
+}
+
+.stage-chord-name,
+.stage-notes-strip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .stage-chord-name {
@@ -359,8 +367,19 @@ body.view-is-stage.is-pure-stage .workspace-main {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.stage-quick-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.stage-quick-pills > button,
+.stage-chord-row > :not(.stage-chord-name) {
+  flex-shrink: 0;
 }
 
 .jf-pill,
@@ -2569,6 +2588,17 @@ body.view-is-stage.is-pure-stage .workspace-main {
   }
 }
 
+@media (orientation: portrait) {
+  .stage-top-hud {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .stage-chord-zone {
+    flex: none;
+  }
+}
+
 @media (max-width: 720px) {
   .topbar__inner {
     height: auto;
@@ -2609,20 +2639,16 @@ body.view-is-stage.is-pure-stage .workspace-main {
     gap: 6px;
   }
 
+  .stage-chord-zone {
+    flex: none;
+  }
+
   .stage-chord-name {
     font-size: 1.25rem;
   }
 
   .stage-quick-pills {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    justify-content: flex-start;
-    scrollbar-width: none;
     padding-bottom: 2px;
-  }
-
-  .stage-quick-pills::-webkit-scrollbar {
-    display: none;
   }
 
   .jf-pill {
@@ -2766,14 +2792,13 @@ body.view-is-stage.is-pure-stage .workspace-main {
   }
 
   .stage-top-hud {
+    flex-direction: row;
     align-items: center;
-    flex-wrap: nowrap;
     gap: 8px;
   }
 
   .stage-chord-zone {
-    min-width: auto;
-    flex-shrink: 0;
+    flex: 1 1 0;
   }
 
   .stage-chord-name {
@@ -2785,14 +2810,7 @@ body.view-is-stage.is-pure-stage .workspace-main {
   }
 
   .stage-quick-pills {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
     gap: 4px;
-  }
-
-  .stage-quick-pills::-webkit-scrollbar {
-    display: none;
   }
 
   .jf-pill {

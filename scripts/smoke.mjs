@@ -93,7 +93,7 @@ try {
     url = `http://127.0.0.1:${server.address().port}/`;
   }
   browser = await browserType.launch(launchOptions);
-  const page = await browser.newPage(options.device ? devices["iPhone 13"] : { viewport: desktop });
+  const page = await browser.newPage(options.device ? devices["iPhone 13"] : { viewport: desktop, hasTouch: true });
   const hasWebAudio = await page.evaluate(() =>
     Boolean(window.AudioContext || window.webkitAudioContext) && Boolean(window.AudioScheduledSourceNode)
   );
@@ -143,6 +143,7 @@ try {
   const click = (selector) => page.locator(selector).click();
   const countStarts = () => page.evaluate(() => window.audioStarts);
   const expectSound = (before) => page.waitForFunction((n) => window.audioStarts > n, before, { timeout: 8000 });
+  const nextPaint = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
   const key = (midi) => page.locator(`.piano-key[data-midi="${midi}"]`);
   const active = (midi, value) => key(midi).and(page.locator(`[data-active="${value}"]`)).waitFor({ state: "attached" });
 
@@ -269,6 +270,31 @@ try {
     await click('[data-dock-kb-mode="zoom"]');
     await checkPedal("#stage-sustain-btn", "#stage-sustain-lock");
   });
+  await check("S2.captureTransfer", async () => {
+    const lost = target => target.dispatchEvent("lostpointercapture", {
+      pointerType: "touch", pointerId: 11, bubbles: true,
+    });
+    const pedal = page.locator("#stage-sustain-btn");
+    const pedalDown = page.locator("#dock-pedal-readout.is-pedal-down");
+    for (const [target, captureOwner, child, engaged] of [
+      [key(60), page.locator(".piano-single-shell"), key(60), key(60).and(page.locator('[data-active="1"]'))],
+      [pedal, pedal, pedal.locator(".ped-glyph"), pedalDown],
+    ]) {
+      await target.scrollIntoViewIfNeeded();
+      await pointer(target, "pointerdown");
+      try {
+        await engaged.waitFor({ state: "attached" });
+        await lost(child);
+        await nextPaint();
+        await nextPaint();
+        assert.equal(await engaged.count(), 1, "A child losing capture must not release the instrument pointer");
+        await lost(captureOwner);
+        await engaged.waitFor({ state: "detached" });
+      } finally {
+        await pointer(target, "pointerup");
+      }
+    }
+  });
   await check("S3.demo", async () => {
     const before = await countStarts();
     await click("#stage-jukebox-btn");
@@ -342,7 +368,6 @@ try {
     }
   });
 
-  const nextPaint = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
   async function playHeldDemoNote() {
     await click("#stage-jukebox-btn");
     await click('[data-demo-key="bach_bwv846"]');
@@ -413,7 +438,185 @@ try {
 
   await check("S8.desktop", () => checkLayout(desktop, "1280x800.png"));
   await check("S8.portrait", () => checkLayout(portrait));
+  await check("S8.portraitChordToolbar", async () => {
+    for (const width of [320, 390, 768, 820]) {
+      await checkLayout({ width, height: 950 });
+      const toolbar = page.locator(".stage-quick-pills");
+      const snapshot = () => toolbar.evaluate(el => {
+        const rect = node => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return [x, y, width, height];
+        };
+        return [rect(el), ...Array.from(el.querySelectorAll("button"), rect)];
+      });
+      const chord = page.locator("#stage-chord-name");
+      const notes = page.locator("#stage-notes-strip");
+      const before = await snapshot();
+      const [chordText, notesText] = await Promise.all([chord.textContent(), notes.textContent()]);
+      try {
+        await chord.evaluate(el => { el.textContent = "B-flat major seventh sharp eleventh over F"; });
+        await notes.evaluate(el => { el.textContent = "C4 · E♭4 · G4 · B♭4 · D5 · F♯5 · A5 · ".repeat(6); });
+        assert.deepEqual(await snapshot(), before, `Chord labels moved toolbar buttons at ${width}px`);
+        assert(before[0][0] + before[0][2] <= width + 1, `Toolbar overflows the page at ${width}px`);
+      } finally {
+        await chord.evaluate((el, value) => { el.textContent = value; }, chordText);
+        await notes.evaluate((el, value) => { el.textContent = value; }, notesText);
+      }
+    }
+  });
+  await check("S8.pitchSwitchLiveInput", async () => {
+    await checkLayout(portrait);
+    const tuning = page.locator("#stage-tuning-btn");
+    for (const hz of [442, 440]) {
+      if (hz === 442) await tuning.tap();
+      else await tuning.click();
+      assert.equal(await tuning.textContent(), `${hz} Hz`);
+      const beforeTouch = await countStarts();
+      await pointer(key(60), "pointerdown");
+      await expectSound(beforeTouch);
+      await active(60, "1");
+      await pointer(key(60), "pointerup");
+      await active(60, "0");
+
+      const box = await key(60).boundingBox();
+      assert(box, "C4 is not visible");
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.8);
+      const beforeMouse = await countStarts();
+      await page.mouse.down();
+      try {
+        await expectSound(beforeMouse);
+        await active(60, "1");
+      } finally {
+        await page.mouse.up();
+      }
+      await active(60, "0");
+
+      const beforeTap = await countStarts();
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height * 0.8);
+      await expectSound(beforeTap);
+      await active(60, "0");
+    }
+  });
   await check("S8.landscape", () => checkLayout(landscape, "915x412.png"));
+  async function playVisibleKeys(mode) {
+    const targets = await page.locator(".piano-scroller").evaluate(scroller => {
+      const bounds = scroller.getBoundingClientRect();
+      const left = Math.max(0, bounds.left), right = Math.min(innerWidth, bounds.right);
+      return Array.from(scroller.querySelectorAll(".piano-track")).flatMap(track => {
+        const candidates = Array.from(track.querySelectorAll(".piano-key--white"), element => {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return { midi: element.dataset.midi, x: x + width / 2, y: y + height * 0.82 };
+        }).filter(point => point.x >= left + 4 && point.x <= right - 4 && point.y >= 0 && point.y < innerHeight);
+        const midpoint = Math.floor(candidates.length / 2);
+        return candidates.slice(midpoint - 1, midpoint + 1);
+      });
+    });
+    assert.equal(targets.length, mode === "dual88" ? 4 : 2, "Expected two reachable notes per row");
+    for (const { midi, x, y } of targets) {
+      const target = key(midi);
+      const covering = await target.evaluate((el, point) => {
+        const hit = document.elementFromPoint(point.x, point.y);
+        return el.contains(hit) ? "" : `${innerWidth}×${innerHeight} at ${point.x},${point.y}: ${hit?.outerHTML.slice(0, 160)}`;
+      }, { x, y });
+      assert.equal(covering, "", `Key ${midi} (${mode}) is covered`);
+      const before = await countStarts();
+      await page.touchscreen.tap(x, y);
+      await expectSound(before);
+      await active(midi, "0");
+      // Hold a real pointer so the highlight is observable across paint
+      // boundaries even when a simulated touch tap starts and ends together.
+      await page.mouse.move(x, y);
+      const beforeHold = await countStarts();
+      await page.mouse.down();
+      try {
+        await active(midi, "1");
+        await expectSound(beforeHold);
+      } finally {
+        await page.mouse.up();
+      }
+      await active(midi, "0");
+    }
+  }
+
+  await check("S8.rotateLiveTouch", async () => {
+    const variants = [
+      [portrait, { width: 844, height: 390 }],
+      [{ width: 768, height: 1024 }, { width: 1024, height: 768 }],
+    ];
+    try {
+      for (const [upright, sideways] of variants) {
+        await page.setViewportSize(upright);
+        await page.reload();
+        await click("#audio-enter");
+        for (const mode of ["zoom", "dual88"]) {
+          await click(`[data-dock-kb-mode="${mode}"]`);
+          await playVisibleKeys(mode);
+          await page.setViewportSize(sideways);
+          await nextPaint();
+          await playVisibleKeys(mode);
+          await page.setViewportSize(upright);
+          await nextPaint();
+          await playVisibleKeys(mode);
+        }
+      }
+    } finally {
+      await page.setViewportSize(landscape);
+      await click('[data-dock-kb-mode="zoom"]');
+    }
+  });
+
+  await check("S8.rotationSettledGeometry", async () => {
+    const dock = page.locator("#piano-dock");
+    try {
+      await checkLayout(portrait);
+      await checkLayout({ width: 844, height: 390 });
+      await page.evaluate(async () => {
+        // The rotation event can precede the final dock position. Model its
+        // late movement without another scroll or change in observed sizes.
+        window.dispatchEvent(new Event("orientationchange"));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        document.querySelector("#piano-dock").style.transform = "translateY(-230px)";
+      });
+      await page.waitForTimeout(400);
+      await playVisibleKeys("zoom");
+    } finally {
+      await dock.evaluate(el => { el.style.transform = ""; });
+      await checkLayout(landscape);
+    }
+  });
+  await check("S8.positionOnlyGeometry", async () => {
+    await checkLayout(portrait);
+    await click('[data-dock-kb-mode="zoom"]');
+    await key(60).scrollIntoViewIfNeeded();
+    await nextPaint();
+    await nextPaint();
+    const dock = page.locator("#piano-dock");
+    const before = await key(60).boundingBox();
+    assert(before);
+    try {
+      // Model a position-only change from a viewport shift. Use a non-bubbling
+      // scroll outside the piano scroller, which already refreshes geometry.
+      await dock.evaluate(el => {
+        el.style.transform = "translateY(-230px)";
+        document.querySelector(".stage-quick-pills").dispatchEvent(new Event("scroll"));
+      });
+      await nextPaint();
+      await nextPaint();
+      const after = await key(60).boundingBox();
+      assert(after && after.y < before.y);
+      assert.deepEqual([after.width, after.height], [before.width, before.height]);
+      const starts = await countStarts();
+      await pointer(key(60), "pointerdown");
+      await expectSound(starts);
+      await active(60, "1");
+    } finally {
+      await pointer(key(60), "pointerup");
+      await dock.evaluate(el => { el.style.transform = ""; });
+      await page.locator(".stage-quick-pills").dispatchEvent("scroll", { bubbles: false });
+      await page.setViewportSize(landscape);
+      await nextPaint();
+    }
+  });
   await check("T8.transport", async () => {
     const fixture = Buffer.from(
       "4d546864000000060000000100604d54726b00000019" +

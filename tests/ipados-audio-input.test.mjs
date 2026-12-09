@@ -157,6 +157,18 @@ test("同一元素上的双指不被误清，pointercancel 使用准确的 point
   assert.deepEqual(f.released, [70, 71]);
 });
 
+test("last touch ending clears unmatched key and pedal origins once", () => {
+  for (const type of ["touchend", "touchcancel"]) {
+    const f = touchFixture();
+    f.down(70, { closest: () => true });
+    f.down(71, { closest: () => true });
+    f.send(type, { changedTouches: [{ target: {} }], touches: [] });
+    f.send(type, { changedTouches: [], touches: [] });
+    assert.deepEqual(f.released, [70, 71]);
+    assert.deepEqual(f.pedalReleased, [70, 71]);
+  }
+});
+
 test("失焦清理后的迟到 touchcancel 不会再释放旧指针", () => {
   const f = touchFixture();
   const key = { closest: () => true };

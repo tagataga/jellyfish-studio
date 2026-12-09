@@ -821,6 +821,7 @@ export class StageModule {
       this.controller.setPedal(1, source);
     });
     const endPedal = (e) => {
+      if (e.type === "lostpointercapture" && e.target !== sustainBtn) return;
       this.releasePedalPointer(e.pointerId);
     };
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {

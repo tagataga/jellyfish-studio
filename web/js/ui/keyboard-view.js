@@ -401,7 +401,11 @@ export class PianoKeyboardView {
   bindShellPointers(root) {
     root.addEventListener("pointerdown", (e) => this._handlePointerDown(e));
     root.addEventListener("pointermove", (e) => this._handlePointerMove(e));
-    const end = (e) => this._handlePointerEnd(e.pointerId);
+    const end = (e) => {
+      // A key may lose implicit capture when the shell claims it.
+      if (e.type === "lostpointercapture" && e.target !== root) return;
+      this._handlePointerEnd(e.pointerId);
+    };
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
       root.addEventListener(type, end);
     }

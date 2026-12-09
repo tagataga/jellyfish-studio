@@ -20,6 +20,10 @@ export function bindInstrumentRelease(target, keyboardView, stage) {
   }
 
   function releaseEndedTouches(event) {
+    if (event.touches.length === 0) {
+      for (const id of origins.keys()) release(id);
+      return;
+    }
     // Touch.identifier and PointerEvent.pointerId do not share an identifier space.
     const ended = new Set(Array.from(event.changedTouches, touch => touch.target));
     const remaining = new Set(Array.from(event.touches ?? [], touch => touch.target));

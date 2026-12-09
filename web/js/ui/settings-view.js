@@ -18,6 +18,7 @@ export function blurToolbar(root) {
 
 export function observeLayout({ topbar, dock, keyboard }, keyboardView) {
   let frame = null;
+  let orientationTimer;
   let dimensions = "";
   const refresh = () => {
     frame = null;
@@ -28,19 +29,35 @@ export function observeLayout({ topbar, dock, keyboard }, keyboardView) {
     const topHeight = Math.round(bar.height);
     const next = [dockHeight, topHeight, panel.width, keyBounds.width, keyBounds.height,
       window.innerWidth, window.innerHeight, keyboardView.viewMode].join(":");
-    if (next === dimensions) return;
-    dimensions = next;
-    document.documentElement.style.setProperty("--dock-total-h", dockHeight + "px");
-    document.documentElement.style.setProperty("--topbar-h", topHeight + "px");
+    const dimensionsChanged = next !== dimensions;
+    if (dimensionsChanged) {
+      dimensions = next;
+      document.documentElement.style.setProperty("--dock-total-h", dockHeight + "px");
+      document.documentElement.style.setProperty("--topbar-h", topHeight + "px");
+    }
+    // The keyboard can move in viewport coordinates without changing size.
     keyboardView.refreshGeometry();
-    window.dispatchEvent(new Event("layout:dock-resized"));
+    if (dimensionsChanged) window.dispatchEvent(new Event("layout:dock-resized"));
   };
   const queue = () => {
     if (frame === null) frame = window.requestAnimationFrame(refresh);
   };
+  const refreshAfterRotation = () => {
+    queue();
+    window.clearTimeout(orientationTimer);
+    // The dock may reach its final position after the first orientation event.
+    orientationTimer = window.setTimeout(queue, 300);
+  };
   const observer = new ResizeObserver(queue);
   for (const item of [topbar, dock, keyboard]) observer.observe(item, { box: "border-box" });
   window.addEventListener("resize", queue);
+  window.addEventListener("orientationchange", refreshAfterRotation);
+  window.screen.orientation?.addEventListener("change", refreshAfterRotation);
+  window.addEventListener("scroll", queue, { capture: true, passive: true });
+  window.visualViewport?.addEventListener("scroll", queue, { passive: true });
+  window.visualViewport?.addEventListener("resize", queue);
+  window.addEventListener("pageshow", queue);
+  document.addEventListener("visibilitychange", queue);
   queue();
   return queue;
 }
