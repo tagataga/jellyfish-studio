@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  PianoAudioEngine,
   damperTimeConstant,
   lookupSampleLayer,
   resolveSampleMix,
@@ -8,6 +9,17 @@ import {
 } from "../web/js/core/audio-engine.js";
 
 const sample = (midi) => ({ midi, buffer: { midi } });
+
+test("a scheduled pedal release survives an intervening immediate press", () => {
+  const context = { currentTime: 0 };
+  const engine = new PianoAudioEngine({ context });
+  engine.setPedalDepth(0, 0.12);
+  context.currentTime = 0.06;
+  engine.setPedalDepth(1);
+  assert.equal(engine.sustainDown, true);
+  context.currentTime = 0.12;
+  assert.equal(engine.sustainDown, false);
+});
 
 test("sample lookup chooses the closest key and includes the three-semitone boundary", () => {
   const bank = [sample(57), sample(64)];

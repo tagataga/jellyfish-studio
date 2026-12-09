@@ -725,7 +725,7 @@ export class PianoAudioEngine {
     const now = this.ctx?.currentTime ?? 0;
     const at = Math.max(now, when ?? now);
     const value = Math.max(0, Math.min(1, depth));
-    if (this._pedalDepthAt(at) === value) return;
+    if (at === now && this._pedalDepthAt(now) === value) return;
 
     this.pedalDepth = this._pedalDepthAt(now);
     this.pedalChanges = this.pedalChanges.filter((change) => change.at > now && change.at !== at);
