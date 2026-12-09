@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PianoController } from "../web/js/core/piano-controller.js";
+import { MidiBridge } from "../web/js/midi-bridge.js";
 
 function setup() {
   const calls = [];
@@ -48,6 +49,37 @@ test("pedal restores the deepest remaining source, including half pedal", () => 
   piano.releaseSource("demo");
   piano.setPedal(0, "midi:port1");
   assert.deepEqual(calls, [["pedal", 0.4], ["pedal", 1], ["pedal", 0.6], ["pedal", 0.4], ["pedal", 0]]);
+});
+
+test("disconnecting a MIDI input releases only its notes and pedal", async (t) => {
+  const { piano, calls } = setup();
+  const first = { type: "input", id: "port1", state: "connected" };
+  const second = { type: "input", id: "port2", state: "connected" };
+  const access = { inputs: new Map([[first.id, first], [second.id, second]]) };
+  t.mock.method(MidiBridge.prototype, "_bindKeyboard", () => {});
+  navigator.requestMIDIAccess = async () => access;
+  t.after(() => { delete navigator.requestMIDIAccess; });
+  const bridge = new MidiBridge(piano);
+  assert.equal(await bridge.initWebMidi(), true);
+
+  first.onmidimessage({ data: [0x90, 60, 100] });
+  first.onmidimessage({ data: [0x90, 64, 100] });
+  second.onmidimessage({ data: [0x90, 64, 80] });
+  piano.press(64, 0.5, "touch:1");
+  first.onmidimessage({ data: [0xb0, 64, 127] });
+  second.onmidimessage({ data: [0xb0, 64, 63] });
+  calls.length = 0;
+
+  first.state = "disconnected";
+  access.inputs.delete(first.id);
+  access.onstatechange({ port: first });
+  assert.deepEqual(calls, [["off", 60], ["pedal", 63 / 127]]);
+
+  second.onmidimessage({ data: [0x80, 64, 0] });
+  assert.equal(calls.length, 2);
+  piano.release(64, "touch:1");
+  second.onmidimessage({ data: [0xb0, 64, 0] });
+  assert.deepEqual(calls.slice(2), [["off", 64], ["pedal", 0]]);
 });
 
 test("panic pauses playback and clears momentary inputs while preserving MIDI and the lock", () => {

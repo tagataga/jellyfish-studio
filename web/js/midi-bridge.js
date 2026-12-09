@@ -93,7 +93,12 @@ export class MidiBridge {
     try {
       this.midiAccess = await navigator.requestMIDIAccess({ sysex: false });
       this._refreshMidiInputs();
-      this.midiAccess.onstatechange = () => this._refreshMidiInputs();
+      this.midiAccess.onstatechange = ({ port }) => {
+        if (port.type === "input" && port.state === "disconnected") {
+          this.controller.releaseSource(`midi:${port.id}`);
+        }
+        this._refreshMidiInputs();
+      };
       return true;
     } catch {
       this._emitStatus("未授予 MIDI 权限");
