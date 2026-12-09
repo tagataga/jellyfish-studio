@@ -210,9 +210,7 @@ async function bootstrap() {
           readout.textContent = mode === "dual88" ? "88×2" : `${Math.max(7, Math.round(visibleWhiteKeys || 16))}白键`;
         }
         syncDockCssHeight();
-        if (stageMod?.scoreMode && stageMod?.pdfDoc) {
-          stageMod._schedulePdfRender(80);
-        }
+        window.dispatchEvent(new Event("layout:dock-resized"));
       },
       onModeChange: (mode) => {
         document.querySelectorAll("[data-dock-kb-mode]").forEach((b) => {
