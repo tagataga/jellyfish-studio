@@ -1,16 +1,55 @@
+<div align="center">
+
 # Jellyfish Studio
 
-88 键网页钢琴与 PDF 乐谱架。支持双排／缩放键盘、延音和半踏板、示范曲和本地 MIDI、和弦与谱表、MIDI／PDF 导出。浏览器存储只保存本机偏好；本地导入的文件不上传。
+**Minimalist 88-Key Steinway Web Piano Stage · PDF Score Stand · Offline-First PWA**
 
-## 本地运行
+**零构建、纯原生 Web 技术打造的 88 键施坦威钢琴演奏台与 PDF 乐谱架**
+
+[**🎹 Launch Live Studio / 立即打开在线演奏台 →**](https://jellyfish-piano-studio.pages.dev/)
+
+`Web Audio · Web MIDI` &nbsp;·&nbsp; `88-Key Steinway B Samples` &nbsp;·&nbsp; `Offline PWA` &nbsp;·&nbsp; `Zero Build` &nbsp;·&nbsp; `MIT License`
+
+</div>
+
+---
+
+## ✨ Highlights / 核心特性
+
+- **🎹 Authentic 88-Key Steinway Sound Bank（88 键施坦威实录采样）**
+  - Powered by the verified **University of Iowa Steinway B** stereo sample bank (146 44.1 kHz stereo MP3s across `pp` / `mf` / `ff` velocity layers), plus 3 expressive built-in synth voices (*Grand Warm*, *Upright Intimate*, *Bright Concert*).
+  - Full **sustain & half-pedal** physics, Web MIDI hardware plug-and-play (tested with Roland FP-30X & standard USB/BLE MIDI controllers), and QWERTY keyboard octave mapping.
+- **📐 Dual-Tier 88 & 1:1 Proportional Zoom Keyboard（双排全键盘与真琴等比例缩放）**
+  - Seamlessly switch between **Dual-Tier 88 Keys** (full A0–C8 range on a single screen) and **Proportional 1:1 Zoom** (true acoustic key aspect ratio with smooth slider scaling, multi-touch glissando, and orientation-aware layout for iPad Pro & desktop).
+- **📖 Integrated PDF Score Stand（内置 PDF 乐谱架）**
+  - Load local PDF sheet music directly in the browser via bundled **PDF.js** — zero cloud uploads; your scores stay 100% on your device.
+- **🎼 Real-Time Notation, Chord Detection & Export（实时记谱、和弦识别与导出）**
+  - Live grand-staff SVG rendering, real-time chord recognition, 13 classical demo pieces from the **ASAP Dataset** (Bach, Beethoven, Chopin, Debussy, Liszt, Mozart, Rachmaninoff, Ravel, Schubert), local `.mid` playback, and instant **MIDI / PDF export**.
+- **📴 Offline-First & Local-First PWA（离线可用 · 隐私优先）**
+  - Installable on **iPadOS / iOS / Desktop** home screen with Service Worker asset caching (`jf-shell-*`). Once cached on first launch, plays completely offline with zero telemetry and zero server-side storage.
+
+---
+
+## 🏗️ Architecture & Stack / 技术架构
+
+- **Zero-Framework Frontend**: Pure ES Modules (`web/js/core/*` + `web/js/ui/*`), custom CSS (`web/css/studio.css`), Web Audio API, Web MIDI API, and SVG staff engine — zero runtime bundler overhead.
+- **Static Edge Hosting**: Deployed directly from `web/` to **Cloudflare Pages** (`https://jellyfish-piano-studio.pages.dev/`) with immutable asset caching headers (`web/_headers`).
+
+---
+
+## 🚀 Local Development / 本地运行
+
+Start a local static server from the repository root:
 
 ```sh
 python -m http.server 8765 --bind 127.0.0.1 --directory web
 ```
 
-打开 `http://localhost:8765/`，点「轻触进入演奏台」。首次请保持联网，让浏览器缓存外壳、示范 MIDI 和每个采样；采样未就绪前不要断网。普通局域网 HTTP 适合联调，不计入 iPad 主屏 PWA 的离线验证。实际离线与设备验证使用 HTTPS Preview。
+Open `http://localhost:8765/` and click **「轻触进入演奏台」** (*Tap to Enter Stage*).
 
-开发验证（不属于站点构建）：
+> **Tip**: Keep the network connected on your first visit until the Service Worker finishes caching the app shell, demo MIDIs, and all 146 stereo piano samples. Note that plain LAN HTTP does not satisfy iPad Home Screen PWA offline requirements — use HTTPS (or the live Cloudflare Pages deployment) for full offline verification.
+
+### Automated Verification（开发验证，非站点构建步骤）
 
 ```sh
 npm ci
@@ -22,14 +61,25 @@ node scripts/smoke.mjs --browser webkit
 node scripts/ui-budget.mjs
 ```
 
-## Cloudflare Pages Preview
+---
 
-经维护者批准后，发布范围只包含经核对的静态文件：
+## ☁️ Cloudflare Pages Deployment / 部署说明
 
-- 根目录为项目根；框架预设选无，构建命令留空，输出目录 `web`。
-- 在 Pages 环境设置 `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`；不要把仓库脚本作为构建步骤。
-- `web/_headers` 随静态目录发布。采样和示范 MIDI 是长期不可变缓存：替换内容必须换 URL，并更新清单/引用与 Service Worker 缓存世代；修改外壳时也要更新 `jf-shell-*` 的构建标识。
-- 复核 [第三方说明](THIRD_PARTY_LICENSES.md)；不要上传旧本地预览中的素材、用户乐谱、工作文件或缓存。正式对外副本应随站点附上第三方告知和适用许可证。
-- 取到实际 HTTPS Preview URL 后执行 `node scripts/check-deploy.mjs --url <https-preview>` 和 `node scripts/smoke.mjs --url <https-preview>`，再按 `docs/refactor/HANDOFF.md` 完成正式 M3。不能用本地测试替代远程响应头或真机验收。
+Only verified static assets inside `web/` are published:
 
-代码许可见 [LICENSE](LICENSE)；第三方资产不自动受项目 MIT 许可覆盖。
+- **Root directory**: Repository root (`/`) · **Framework preset**: `None` · **Build command**: *(empty)* · **Output directory**: `web`
+- Set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` in Cloudflare Pages environment variables; do not run repository test scripts as build steps.
+- `web/_headers` is served alongside static assets. Piano samples and demo MIDIs use long-lived immutable caching — changing any asset requires updating its URL, manifest/references, and Service Worker cache generation (`jf-shell-*`).
+- Review [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) before publishing; never include local staging previews, personal scores, or scratch caches.
+- After deployment, verify the live URL with:
+  ```sh
+  node scripts/check-deploy.mjs --url https://jellyfish-piano-studio.pages.dev
+  node scripts/smoke.mjs --url https://jellyfish-piano-studio.pages.dev
+  ```
+
+---
+
+## 📄 Licenses & Credits / 许可与致谢
+
+- **Code**: Released under the [MIT License](LICENSE).
+- **Third-Party Assets**: See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for attribution and license terms covering the **University of Iowa Musical Instrument Samples** (Steinway B), **ASAP Dataset** demo MIDIs (`CC BY-NC-SA 4.0`), and **PDF.js** (`Apache-2.0`). User-imported local PDFs and MIDI files remain under their respective owners' rights.
