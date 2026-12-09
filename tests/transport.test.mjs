@@ -121,6 +121,7 @@ test("playback audio and visuals cancel without releasing live owners or the loc
  const calls=[], callbacks=[];
  const audio={
   ctx:{currentTime:0},
+  watchClock(){},
   noteOn:(...args)=>calls.push(["on",...args]),
   noteOff:(...args)=>calls.push(["off",...args]),
   setPedalDepth:(...args)=>calls.push(["livePedal",...args]),
@@ -284,7 +285,7 @@ test("natural audio finish releases unmatched playback notes only, with no force
 
 test("controller natural finish restores live pedal lock without hard-cancelling playback", () => {
   const calls=[];
-  const audio={ctx:{currentTime:0},noteOn(){},
+  const audio={ctx:{currentTime:0},watchClock(){},noteOn(){},
     setPedalDepth(){},replacePlaybackPedalPlan:(...a)=>calls.push(["plan",...a]),
     cancelPlaybackSource:()=>assert.fail("natural end must not cancel"),
     finishPlaybackSource:(...a)=>calls.push(["finish",...a])};

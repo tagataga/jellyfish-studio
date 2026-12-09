@@ -462,7 +462,12 @@ export class PianoKeyboardView {
     }
   }
 
+  releasePointer(id) {
+    if (this.activePointers.has(id) || this.pedalPointers.has(id)) this._handlePointerEnd(id);
+  }
+
   _handlePointerEnd(pointerId) {
+    if (!this.activePointers.has(pointerId) && !this.pedalPointers.has(pointerId)) return;
     const source = `touch:${pointerId}`;
     const held = this.activePointers.get(pointerId);
     this.activePointers.delete(pointerId);
@@ -471,7 +476,11 @@ export class PianoKeyboardView {
       this.pedalOrigins.delete(pointerId);
       this.controller.setPedal(0, source);
     }
-    if (this.trackEl.hasPointerCapture(pointerId)) this.trackEl.releasePointerCapture(pointerId);
+    try {
+      if (this.trackEl.hasPointerCapture(pointerId)) this.trackEl.releasePointerCapture(pointerId);
+    } catch {
+      // Ownership was cleared; native cancel can already have invalidated capture.
+    }
   }
 
   releaseAllPointers() {

@@ -1,10 +1,52 @@
+export function bindInstrumentRelease(target, keyboardView, stage) {
+  const scope = "#piano-keyboard-mount, #stage-sustain-btn";
+  const origins = new Map();
+  const capture = { capture: true, passive: true };
+
+  function release(id) {
+    origins.delete(id);
+    keyboardView.releasePointer(id);
+    stage.releasePedalPointer(id);
+  }
+
+  target.addEventListener("pointerdown", event => {
+    if (event.pointerType === "touch" && event.target?.closest?.(scope)) {
+      origins.set(event.pointerId, event.target);
+    }
+  }, capture);
+
+  for (const type of ["pointerup", "pointercancel"]) {
+    target.addEventListener(type, event => release(event.pointerId), capture);
+  }
+
+  function releaseEndedTouches(event) {
+    // Touch.identifier and PointerEvent.pointerId do not share an identifier space.
+    const ended = new Set(Array.from(event.changedTouches, touch => touch.target));
+    const remaining = new Set(Array.from(event.touches ?? [], touch => touch.target));
+    for (const [id, origin] of origins) {
+      // If multiple fingers started on one element, wait until the last one ends.
+      if (!ended.has(origin) || remaining.has(origin)) continue;
+      release(id);
+    }
+  }
+
+  for (const type of ["touchend", "touchcancel"]) {
+    target.addEventListener(type, releaseEndedTouches, capture);
+  }
+
+  return () => origins.clear();
+}
+
 export function bindLifecycle({ keyboardView, stage, controller, midi }) {
-  if (navigator.audioSession) navigator.audioSession.type = "playback";
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; }
+  catch { /* Input cleanup must still bind if the platform rejects the hint. */ }
   const resumeAudio = () => controller.ensureRunning();
   for (const type of ["pointerup", "touchend", "click", "keydown"]) {
     window.addEventListener(type, resumeAudio, true);
   }
+  const clearTouchOrigins = bindInstrumentRelease(window, keyboardView, stage);
   const panic = () => {
+    clearTouchOrigins();
     keyboardView.releaseAllPointers();
     stage.releasePedalPointers();
     controller.panic();

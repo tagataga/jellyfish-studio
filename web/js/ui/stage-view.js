@@ -821,7 +821,7 @@ export class StageModule {
       this.controller.setPedal(1, source);
     });
     const endPedal = (e) => {
-      if (this.pedalPointers.delete(e.pointerId)) this.controller.setPedal(0, `touch:${e.pointerId}`);
+      this.releasePedalPointer(e.pointerId);
     };
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
       sustainBtn.addEventListener(type, endPedal);
@@ -1180,13 +1180,20 @@ export class StageModule {
     }
   }
 
+  releasePedalPointer(id) {
+    if (this.pedalPointers?.delete(id)) this.controller.setPedal(0, "touch:" + id);
+  }
+
   releasePedalPointers() {
     const btn = this.root.querySelector("#stage-sustain-btn");
     for (const id of this.pedalPointers ?? []) {
-      this.controller.setPedal(0, `touch:${id}`);
-      if (btn?.hasPointerCapture(id)) btn.releasePointerCapture(id);
+      this.releasePedalPointer(id);
+      try {
+        if (btn?.hasPointerCapture(id)) btn.releasePointerCapture(id);
+      } catch {
+        // The pointer may have already ended natively.
+      }
     }
-    this.pedalPointers?.clear();
   }
 
   _flashDynamicLayer(layer) {

@@ -73,6 +73,7 @@ export class PianoController extends EventBus {
   }
 
   setPedal(depth, source, visualOnly = false) {
+    if (!Number.isFinite(depth)) return;
     const value = Math.max(0, Math.min(1, depth));
     if ((this.pedals.get(source) ?? 0) === value) return;
     if (value) this.pedals.set(source, value);
@@ -100,7 +101,10 @@ export class PianoController extends EventBus {
     this.setPedal(0, source, visualOnly);
   }
 
-  playbackNow() { return this.audio.ctx?.currentTime ?? 0; }
+  playbackNow() {
+    this.audio.watchClock();
+    return this.audio.ctx?.currentTime ?? 0;
+  }
 
   schedulePlayback(event, when, source) {
     this.playbackOwner = source;

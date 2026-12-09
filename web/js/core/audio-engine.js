@@ -242,6 +242,13 @@ export class PianoAudioEngine extends EventTarget {
     this.samplesLoaded = false;
     this._loadingPromise = null;
     this.lastDynamicLayer = "mf";
+    this.clockTimer = null;
+    this.clockRecovering = false;
+    this.clockRetryAfter = 0;
+    this.clockDelta = null;
+    this.clockRecoveries = 0;
+    this.clockError = null;
+    this.lastInvalidParam = null;
   }
 
   ensureContext() {
@@ -253,7 +260,8 @@ export class PianoAudioEngine extends EventTarget {
       if (!("startRendering" in this.ctx)) {
         this.ctx.onstatechange = () => {
           this._emitStatus();
-          if (this.ctx.state === "interrupted" || this.ctx.state === "suspended") {
+          if (!this.clockRecovering &&
+              (this.ctx.state === "interrupted" || this.ctx.state === "suspended")) {
             this.ensureRunning();
           }
         };
@@ -353,7 +361,12 @@ export class PianoAudioEngine extends EventTarget {
   }
 
   setVolume(val) {
-    this.volume = Math.max(0, Math.min(1, Number(val)));
+    const volume = Number(val);
+    if (!Number.isFinite(volume)) {
+      this.lastInvalidParam = "volume";
+      return;
+    }
+    this.volume = Math.max(0, Math.min(1, volume));
     if (this.masterGain && !this.muted) {
       this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.015);
     }
@@ -368,10 +381,44 @@ export class PianoAudioEngine extends EventTarget {
 
   ensureRunning() {
     const ctx = this.ensureContext();
-    if (ctx.state !== "running" && ctx.state !== "closed" && !("startRendering" in ctx)) {
-      ctx.resume().catch(() => {}); // 常驻手势监听会在下次用户操作时重试。
+    if (ctx.state === "running") {
+      this.watchClock();
+    } else if (ctx.state !== "closed" && !("startRendering" in ctx)) {
+      // 保留用户手势中的同步 resume 调用机会。
+      ctx.resume().catch(error => { this.clockError = error.name; });
     }
     return ctx;
+  }
+
+  watchClock() {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== "running" || "startRendering" in ctx ||
+        this.clockTimer !== null || this.clockRecovering ||
+        performance.now() < this.clockRetryAfter) return;
+
+    const start = ctx.currentTime;
+    this.clockTimer = setTimeout(() => {
+      this.clockTimer = null;
+      if (ctx !== this.ctx || ctx.state !== "running") return;
+      this.clockDelta = ctx.currentTime - start;
+      if (this.clockDelta === 0) void this.recoverClock(ctx);
+    }, 500);
+  }
+
+  async recoverClock(ctx) {
+    if (this.clockRecovering) return;
+    this.clockRecovering = true;
+    this.clockRecoveries++;
+    try {
+      await ctx.suspend();
+      if (ctx === this.ctx && ctx.state !== "closed") await ctx.resume();
+      this.clockError = null;
+    } catch (error) {
+      this.clockError = error.name;
+    } finally {
+      this.clockRecovering = false;
+      this.clockRetryAfter = performance.now() + 2000;
+    }
   }
 
   unlock() {
@@ -493,8 +540,12 @@ export class PianoAudioEngine extends EventTarget {
   }
 
   noteOn(midi, velocity = 0.78, when, source = null) {
-    if (midi < 21 || midi > 108) return;
-    const ctx = this.ctx?.state === "running" ? this.ensureContext() : this.ensureRunning();
+    if (!Number.isInteger(midi) || midi < 21 || midi > 108 ||
+        !Number.isFinite(velocity) || (when != null && !Number.isFinite(when))) {
+      this.lastInvalidParam = "noteOn";
+      return;
+    }
+    const ctx = this.ensureRunning();
     const startAt = Math.max(ctx.currentTime, when ?? ctx.currentTime);
     const vel = Math.max(0.08, Math.min(1.0, velocity));
 
@@ -728,6 +779,10 @@ export class PianoAudioEngine extends EventTarget {
   }
 
   noteOff(midi, when, source = null) {
+    if (when != null && !Number.isFinite(when)) {
+      this.lastInvalidParam = "noteOff.when";
+      return;
+    }
     if (!this.ctx) return;
     const at = Math.max(this.ctx.currentTime, when ?? this.ctx.currentTime);
     let voice;
@@ -765,6 +820,11 @@ export class PianoAudioEngine extends EventTarget {
   }
 
   replacePlaybackPedalPlan(depth, changes) {
+    if (!Number.isFinite(depth) ||
+        changes.some(change => !Number.isFinite(change.at) || !Number.isFinite(change.depth))) {
+      this.lastInvalidParam = "playbackPedal";
+      return;
+    }
     const now = this.ctx?.currentTime ?? 0;
     if (this._pedalDepthAt(now) === depth && this.pedalChanges.filter(c => c.at > now).length === changes.length &&
         this.pedalChanges.filter(c => c.at > now).every((c, i) => c.at === changes[i].at && c.depth === changes[i].depth)) return;
@@ -789,6 +849,10 @@ export class PianoAudioEngine extends EventTarget {
   }
 
   setPedalDepth(depth, when) {
+    if (!Number.isFinite(depth) || (when != null && !Number.isFinite(when))) {
+      this.lastInvalidParam = "pedal";
+      return;
+    }
     const now = this.ctx?.currentTime ?? 0;
     const at = Math.max(now, when ?? now);
     const value = Math.max(0, Math.min(1, depth));
