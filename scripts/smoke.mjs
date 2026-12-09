@@ -561,6 +561,8 @@ try {
         await caches.open("jf-shell-obsolete-smoke");
         await caches.open("unrelated-app-smoke");
       });
+      // Firefox routing hooks can bypass Service Worker navigation while offline.
+      await fresh.unroute(warmup);
       await tab.addInitScript(() => {
         window.offlineSampleStarts = 0;
         const start = AudioBufferSourceNode.prototype.start;

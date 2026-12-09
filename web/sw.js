@@ -1,5 +1,5 @@
 const SCOPE = new URL(self.registration.scope);
-const SHELL_CACHE = "jf-shell-308221add4eddb";
+const SHELL_CACHE = "jf-shell-101d232dcdfeda";
 const MEDIA_CACHE = "jf-samples-v1";
 const OLD_CACHE = /^(?:jf-shell-|jf-samples-v|jellyfish-shell-v|fp30x-steinway-samples-v)/;
 const REL_ASSETS = [
@@ -112,8 +112,11 @@ self.addEventListener("activate", event => {
 
 async function networkFirst(request, key) {
   const cache = await caches.open(SHELL_CACHE);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4000);
   try {
-    const response = await fetch(request, { cache: "no-cache" });
+    const response = await fetch(request, { cache: "no-cache", signal: controller.signal });
+    clearTimeout(timeout);
     if (response.ok && !response.redirected && response.type !== "opaque" &&
         (key === home || !response.headers.get("Content-Type")?.includes("text/html"))) {
       await cache.put(key, response.clone()).catch(() => {});
@@ -122,6 +125,8 @@ async function networkFirst(request, key) {
     return await cache.match(key) ?? response;
   } catch {
     return await cache.match(key) ?? Response.error();
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
