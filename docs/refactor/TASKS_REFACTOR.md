@@ -28,7 +28,7 @@
 | T3 CSS 清理 | 已验收 | 21991dd | Codex | |
 | T4 声部与踏板 | 已验收 | 229c64f | Codex | 听感项并入 M2 |
 | T5 加载与 iOS | 已验收（真机并入 M2） | 2a004dd | Codex | 真机项并入 M2 |
-| T6 PianoController | 进行中 | | Codex | |
+| T6 PianoController | 待审查 | abf485b | Codex | |
 | T7 几何与触控视图 | 未开始 | | | 里程碑 M2（合测 T4–T7）；建议拆两次会话 |
 | T8 输入与 Transport | 未开始 | | | |
 | T9 和弦与乐谱台 | 未开始 | | | |
