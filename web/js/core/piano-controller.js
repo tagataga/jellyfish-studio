@@ -27,6 +27,10 @@ export class PianoController extends EventBus {
     this.depth = 0;
     this.livePedalDown = false;
     this.queue = [];
+    this.playbackOwner = null;
+    this.playbackVisualOwners = new Set();
+    this.playbackPedals = [];
+    this.playbackDepth = 0;
   }
 
   _queueVisual(type, payload) {
@@ -39,12 +43,14 @@ export class PianoController extends EventBus {
     });
   }
 
-  press(midi, velocity, source) {
+  press(midi, velocity, source, visualOnly = false) {
     if (midi < 21 || midi > 108) return;
     if (!this.notes.has(midi)) this.notes.set(midi, new Map());
     const sources = this.notes.get(midi);
     const repeated = sources.has(source);
-    if (!sources.size || repeated) this.audio.noteOn(midi, velocity);
+    if (!visualOnly && (repeated || ![...sources.keys()].some(owner => !this.playbackVisualOwners.has(owner)))) {
+      this.audio.noteOn(midi, velocity);
+    }
     const record = isLive(source) && (repeated || !hasLiveNote(sources));
     sources.set(source, velocity);
     const layer = velocity < VELOCITY_TIERS.ppMax ? "pp" : velocity > VELOCITY_TIERS.ffMin ? "ff" : "mf";
@@ -53,12 +59,12 @@ export class PianoController extends EventBus {
     });
   }
 
-  release(midi, source) {
+  release(midi, source, visualOnly = false) {
     const sources = this.notes.get(midi);
     if (!sources?.delete(source)) return;
     const active = sources.size > 0;
-    if (!active) {
-      this.notes.delete(midi);
+    if (!active) this.notes.delete(midi);
+    if (!visualOnly && ![...sources.keys()].some(owner => !this.playbackVisualOwners.has(owner))) {
       this.audio.noteOff(midi);
     }
     this._queueVisual("key:visual", {
@@ -66,13 +72,16 @@ export class PianoController extends EventBus {
     });
   }
 
-  setPedal(depth, source) {
+  setPedal(depth, source, visualOnly = false) {
     const value = Math.max(0, Math.min(1, depth));
     if ((this.pedals.get(source) ?? 0) === value) return;
     if (value) this.pedals.set(source, value);
     else this.pedals.delete(source);
     const next = Math.max(0, ...this.pedals.values());
-    if (next !== this.depth) this.audio.setPedalDepth(next);
+    if (!visualOnly) {
+      if (this.playbackOwner) this._applyPlaybackPedalPlan();
+      else if (next !== this.depth) this.audio.setPedalDepth(next);
+    }
     this.depth = next;
     const liveDown = [...this.pedals].some(([owner, level]) => isLive(owner) && level >= PEDAL_ZONES.damp);
     const record = liveDown !== this.livePedalDown;
@@ -86,9 +95,56 @@ export class PianoController extends EventBus {
     return this.pedals.has("ui-lock");
   }
 
-  releaseSource(source) {
-    for (const midi of this.notes.keys()) this.release(midi, source);
-    this.setPedal(0, source);
+  releaseSource(source, visualOnly = false) {
+    for (const midi of this.notes.keys()) this.release(midi, source, visualOnly);
+    this.setPedal(0, source, visualOnly);
+  }
+
+  playbackNow() { return this.audio.ctx?.currentTime ?? 0; }
+
+  schedulePlayback(event, when, source) {
+    this.playbackOwner = source;
+    const owner = "transport:" + source;
+    if (event.type === "noteon") {
+      const live = this.notes.get(event.midi);
+      if (!live || !hasLiveNote(live)) {
+        this.audio.noteOn(event.midi, Math.max(.16, Math.min(.98, event.velocity ?? .68)), when, owner);
+      }
+    } else if (event.type === "noteoff") {
+      this.audio.noteOff(event.midi, when, owner);
+    } else if (event.type === "pedal") {
+      const depth = Math.max(0, Math.min(1, event.depth ?? Number(Boolean(event.down))));
+      this.playbackPedals.push({ at: when, depth });
+      this._applyPlaybackPedalPlan();
+    }
+  }
+
+  _applyPlaybackPedalPlan() {
+    const now = this.playbackNow();
+    while (this.playbackPedals[0]?.at <= now) this.playbackDepth = this.playbackPedals.shift().depth;
+    const live = Math.max(0, ...[...this.pedals]
+      .filter(([owner]) => !this.playbackVisualOwners.has(owner)).map(([, depth]) => depth));
+    this.audio.replacePlaybackPedalPlan(Math.max(live, this.playbackDepth),
+      this.playbackPedals.map(({ at, depth }) => ({ at, depth: Math.max(live, depth) })));
+  }
+
+  displayPlayback(event, _when, source) {
+    const owner = source === "replay" ? "replay" : "demo";
+    this.playbackVisualOwners.add(owner);
+    if (event.type === "noteon") this.press(event.midi, Math.max(.16, Math.min(.98, event.velocity ?? .68)), owner, true);
+    else if (event.type === "noteoff") this.release(event.midi, owner, true);
+    else if (event.type === "pedal") this.setPedal(event.depth ?? Number(Boolean(event.down)), owner, true);
+  }
+
+  cancelPlayback(source) {
+    const owner = source === "replay" ? "replay" : "demo";
+    this.audio.cancelPlaybackSource("transport:" + source);
+    this.releaseSource(owner, true);
+    this.playbackVisualOwners.delete(owner);
+    this.playbackOwner = null;
+    this.playbackPedals = [];
+    this.playbackDepth = 0;
+    this._applyPlaybackPedalPlan();
   }
 
   panic() {

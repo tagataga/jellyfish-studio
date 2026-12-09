@@ -186,7 +186,6 @@ export class StageModule {
     this.rawMidiLog = [];      // { t, type, midi?, velocity?, down? }
     this.phraseHistory = [];   // { t, notes: [...] }
     this._isReplaying = false;
-    this._replayTimers = [];
 
     this._pulseTimer = null;
     this._clearStaffTimer = null;
@@ -405,6 +404,14 @@ export class StageModule {
                 <button type="button" class="icon-close" id="stage-jukebox-close" aria-label="关闭">×</button>
               </div>
             </div>
+            <div id="stage-transport-controls" hidden>
+              <button type="button" class="btn btn-subtle btn-xs" id="stage-transport-pause">暂停</button>
+              <label>进度 <input id="stage-transport-seek" type="range" min="0" max="0" step="1" value="0"></label>
+              <label>速度 <select id="stage-transport-tempo">
+                <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option>
+                <option value="1.25">1.25×</option><option value="1.5">1.5×</option>
+              </select></label>
+            </div>
             <div class="jukebox-list" id="stage-jukebox-list"></div>
           </div>
         </dialog>
@@ -527,6 +534,46 @@ export class StageModule {
       jukeBtn.classList.toggle("is-active", playing);
       if (jukeLabel) jukeLabel.textContent = playing ? "Playing" : "Demo";
       if (jukeDlg.open) renderJukebox();
+    });
+
+    const transportControls = this.root.querySelector("#stage-transport-controls");
+    const transportPause = this.root.querySelector("#stage-transport-pause");
+    const transportSeek = this.root.querySelector("#stage-transport-seek");
+    const transportTempo = this.root.querySelector("#stage-transport-tempo");
+    let playbackState = "stopped";
+    let seeking = false;
+    transportPause.addEventListener("click", () => {
+      if (playbackState === "playing") this.midi.pausePlayback();
+      else if (playbackState === "paused") this.midi.resumePlayback();
+      transportPause.blur();
+    });
+    transportSeek.addEventListener("input", () => { seeking = true; });
+    transportSeek.addEventListener("change", () => {
+      seeking = false;
+      this.midi.seekPlayback(Number(transportSeek.value));
+      transportSeek.blur();
+    });
+    transportSeek.addEventListener("blur", () => { seeking = false; });
+    transportTempo.addEventListener("change", () => {
+      this.midi.setPlaybackTempo(Number(transportTempo.value));
+      transportTempo.blur();
+    });
+    this.midi.on("transport:state", ({ state, source, durationMs, positionMs, tempo }) => {
+      playbackState = state;
+      const playing = state === "playing";
+      this._isReplaying = source === "replay" && playing;
+      const replayBtn = this.root.querySelector("#stage-replay-btn");
+      replayBtn.textContent = this._isReplaying ? "■" : "▶";
+      replayBtn.classList.toggle("is-active", this._isReplaying);
+      this._syncCaptureBar();
+      transportControls.hidden = !playing && state !== "paused";
+      transportPause.textContent = playing ? "暂停" : "继续";
+      transportSeek.max = String(Math.round(durationMs));
+      transportSeek.value = String(Math.round(positionMs));
+      transportTempo.value = String(tempo);
+    });
+    this.midi.on("transport:progress", ({ positionMs }) => {
+      if (!seeking) transportSeek.value = String(Math.round(positionMs));
     });
 
     const staffToggle = this.root.querySelector("#stage-toggle-staff");
@@ -1095,18 +1142,7 @@ export class StageModule {
   }
 
   stopReplay() {
-    for (const id of this._replayTimers) window.clearTimeout(id);
-    this._replayTimers = [];
-    if (this._isReplaying) {
-      this._isReplaying = false;
-      this.controller.releaseSource("replay");
-      const btn = this.root.querySelector("#stage-replay-btn");
-      if (btn) {
-        btn.textContent = "▶";
-        btn.classList.remove("is-active");
-      }
-      this._syncCaptureBar();
-    }
+    this.midi.stopReplay();
   }
 
   _toggleReplay() {
@@ -1114,34 +1150,36 @@ export class StageModule {
       this.stopReplay();
       return;
     }
-    if (this.rawMidiLog.length === 0) return;
-    this._isReplaying = true;
-    const btn = this.root.querySelector("#stage-replay-btn");
-    if (btn) {
-      btn.textContent = "■";
-      btn.classList.add("is-active");
+
+    const log = this.rawMidiLog;
+    if (!Array.isArray(log) || log.length === 0) {
+      return;
     }
 
-    const t0 = this.rawMidiLog[0].t;
-    let maxDelay = 0;
-    for (const ev of this.rawMidiLog) {
-      const delay = Math.max(0, Math.round(ev.t - t0));
-      if (delay > maxDelay) maxDelay = delay;
-      const tid = window.setTimeout(() => {
-        if (!this._isReplaying) return;
-        if (ev.type === "noteon") {
-          this.controller.press(ev.midi, ev.velocity ?? 0.72, "replay");
-        } else if (ev.type === "noteoff") {
-          this.controller.release(ev.midi, "replay");
-        } else if (ev.type === "pedal") {
-          this.controller.setPedal(Number(ev.down), "replay");
-        }
-      }, delay);
-      this._replayTimers.push(tid);
-    }
+    this.controller.unlock();
 
-    const endTid = window.setTimeout(() => this.stopReplay(), maxDelay + 700);
-    this._replayTimers.push(endTid);
+    const sorted = log
+      .slice()
+      .sort((a, b) => a.t - b.t);
+
+    const origin = sorted[0].t;
+
+    const events = sorted.map((entry) => {
+      const normalized = { ...entry, ms: entry.t - origin };
+
+      if (normalized.type === "pedal" && normalized.depth == null) {
+        normalized.depth = Number(Boolean(normalized.down));
+      }
+
+      return normalized;
+    });
+
+    const last = events[events.length - 1];
+
+    this.midi.playReplay({
+      events,
+      durationMs: last.ms,
+    });
   }
 
   _bindMidi() {

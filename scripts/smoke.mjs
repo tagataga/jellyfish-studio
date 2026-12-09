@@ -414,6 +414,47 @@ try {
   await check("S8.desktop", () => checkLayout(desktop, "1280x800.png"));
   await check("S8.portrait", () => checkLayout(portrait));
   await check("S8.landscape", () => checkLayout(landscape, "915x412.png"));
+  await check("T8.transport", async () => {
+    const fixture = Buffer.from(
+      "4d546864000000060000000100604d54726b00000019" +
+      "00903c648740803c0000904078874080400000ff2f00", "hex"
+    );
+    // Two long held notes leave ample time to inspect cancellation.
+    const trackLength = fixture.length - 22;
+    fixture.writeUInt32BE(trackLength, 18);
+    await click("#stage-jukebox-btn");
+    await page.locator("#stage-midi-file-input").setInputFiles({
+      name: "transport.mid", mimeType: "audio/midi", buffer: fixture,
+    });
+    const sounding = page.locator('.piano-key[data-midi="60"][data-active="1"]').first();
+    await sounding.waitFor({ state: "attached" });
+    await click("#stage-jukebox-btn");
+    await click("#stage-transport-pause");
+    await page.waitForFunction(() => !document.querySelector('.piano-key[data-active="1"]'));
+    await page.locator("#stage-transport-seek").evaluate(el => {
+      el.value = "1000";
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await page.waitForFunction(() => !document.querySelector('.piano-key[data-active="1"]'));
+    await page.locator("#stage-transport-seek").evaluate(el => {
+      el.value = "0";
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click("#stage-transport-pause");
+    await sounding.waitFor({ state: "attached" });
+    await page.locator("#stage-transport-tempo").selectOption("1.5");
+    await page.waitForFunction(() => !document.querySelector('.piano-key[data-active="1"]'));
+    await click("#stage-jukebox-close");
+    await click("#dock-stop-demo");
+    await page.waitForFunction(() => !document.querySelector('.piano-key[data-active="1"]'));
+
+    await click("#stage-replay-btn");
+    await click("#stage-jukebox-btn");
+    await page.locator("[data-demo-key]").first().click();
+    assert.equal(await page.locator("#stage-replay-btn").textContent(), "▶");
+    await click("#dock-stop-demo");
+    await page.waitForFunction(() => !document.querySelector('.piano-key[data-active="1"]'));
+  });
   await check("S9.consoleNetwork", async () => {
     await page.waitForLoadState("networkidle", { timeout: 8000 });
     const details = problems.slice(0, 10);

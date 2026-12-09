@@ -492,7 +492,7 @@ export class PianoAudioEngine extends EventTarget {
     }
   }
 
-  noteOn(midi, velocity = 0.78, when) {
+  noteOn(midi, velocity = 0.78, when, source = null) {
     if (midi < 21 || midi > 108) return;
     const ctx = this.ctx?.state === "running" ? this.ensureContext() : this.ensureRunning();
     const startAt = Math.max(ctx.currentTime, when ?? ctx.currentTime);
@@ -503,16 +503,16 @@ export class PianoAudioEngine extends EventTarget {
     if (activeProfile.isSampled && this.samplesLoaded) {
       const { mix, isMultiLayer } = resolveSampleMix(this.sampleLayerBanks, midi, vel, this.tuningA4);
       if (mix.length > 0) {
-        this._triggerSampleVoice(midi, vel, startAt, mix, isMultiLayer);
+        this._triggerSampleVoice(midi, vel, startAt, mix, isMultiLayer, source);
         return;
       }
     }
 
     const cfg = activeProfile.isSampled ? PROFILES.grand_warm : activeProfile;
-    this._triggerSynthVoice(midi, vel, startAt, cfg);
+    this._triggerSynthVoice(midi, vel, startAt, cfg, source);
   }
 
-  _triggerSynthVoice(midi, vel, now, cfg) {
+  _triggerSynthVoice(midi, vel, now, cfg, source) {
     const ctx = this.ctx;
     const freq = midiToFreq(midi, this.tuningA4);
     // 音高越高衰减越快，模拟物理琴弦特性
@@ -604,7 +604,7 @@ export class PianoAudioEngine extends EventTarget {
 
     const stopAt = now + decayTime + 0.15;
     for (const node of nodes) node.stop(stopAt);
-    this._trackVoice(midi, now, stopAt, peakGain, decayTime, nodes, output);
+    this._trackVoice(midi, now, stopAt, peakGain, decayTime, nodes, output, source);
   }
 
   _connectVoice(tone, voiceGain, pan) {
@@ -628,7 +628,7 @@ export class PianoAudioEngine extends EventTarget {
     return { damperTone, damperGain, output };
   }
 
-  _triggerSampleVoice(midi, vel, now, mix, isMultiLayer) {
+  _triggerSampleVoice(midi, vel, now, mix, isMultiLayer, source) {
     const ctx = this.ctx;
 
     // 单层采样用较低的滤波截止频率模拟力度变化
@@ -670,12 +670,12 @@ export class PianoAudioEngine extends EventTarget {
       nodes.push(src);
       duration = Math.max(duration, part.buffer.duration / part.playbackRate);
     }
-    this._trackVoice(midi, now, now + duration, peakGain, Math.min(duration, 3), nodes, output);
+    this._trackVoice(midi, now, now + duration, peakGain, Math.min(duration, 3), nodes, output, source);
   }
 
-  _trackVoice(midi, startAt, endAt, peakGain, decayTime, nodes, output) {
+  _trackVoice(midi, startAt, endAt, peakGain, decayTime, nodes, output, source = null) {
     const voice = {
-      midi, startAt, endAt, peakGain, decayTime, nodes, ...output,
+      midi, source, startAt, endAt, peakGain, decayTime, nodes, ...output,
       closedCutoff: midiToFreq(midi, this.tuningA4) * 0.15,
       keyUpAt: Infinity,
       retireAt: Infinity,
@@ -697,7 +697,7 @@ export class PianoAudioEngine extends EventTarget {
     for (const previous of this.activeVoices) {
       if (Math.min(previous.endAt, previous.retireAt) <= startAt) continue;
       active.push(previous);
-      if (previous.midi === midi) {
+      if (previous.midi === midi && (previous.source ?? null) === source) {
         if (previous.startAt <= startAt) retrigger = previous;
         else if (!nextVoice || previous.startAt < nextVoice.startAt) nextVoice = previous;
       }
@@ -711,8 +711,15 @@ export class PianoAudioEngine extends EventTarget {
           candidate.peakGain * Math.exp(-age / candidate.decayTime) * damperLevelAt(candidate.damping, startAt);
         return { ...candidate, energy: amplitude ** 2, voice: candidate };
       });
-      const victim = selectVoiceToSteal(candidates, midi, startAt);
-      this._fadeVoice(victim.voice, startAt, VOICE_STEAL_FADE);
+      // Looking ahead must not irreversibly steal a live voice that may
+      // still be held when playback is cancelled.
+      const eligible = source === null ? candidates : candidates.filter(c => c.voice.source === source);
+      if (eligible.length) {
+        const victim = selectVoiceToSteal(eligible, midi, startAt);
+        this._fadeVoice(victim.voice, startAt, VOICE_STEAL_FADE);
+      } else {
+        this._fadeVoice(voice, startAt, VOICE_STEAL_FADE);
+      }
     }
     if (nextVoice && nextVoice.startAt < nextVoice.retireAt) {
       this._fadeVoice(voice, nextVoice.startAt, VOICE_STEAL_FADE);
@@ -720,12 +727,12 @@ export class PianoAudioEngine extends EventTarget {
     this.activeVoices.add(voice);
   }
 
-  noteOff(midi, when) {
+  noteOff(midi, when, source = null) {
     if (!this.ctx) return;
     const at = Math.max(this.ctx.currentTime, when ?? this.ctx.currentTime);
     let voice;
     for (const candidate of this.activeVoices) {
-      if (candidate.midi === midi && candidate.startAt <= at &&
+      if (candidate.midi === midi && (candidate.source ?? null) === source && candidate.startAt <= at &&
           at < Math.min(candidate.keyUpAt, candidate.retireAt, candidate.endAt) &&
           (!voice || candidate.startAt >= voice.startAt)) {
         voice = candidate;
@@ -735,6 +742,26 @@ export class PianoAudioEngine extends EventTarget {
     voice.keyUpAt = at;
     // MIDI 89 以上的琴弦无制音器，松键后仍自然衰减
     if (midi < 89) this._scheduleDamper(voice, at);
+  }
+
+  cancelPlaybackSource(source) {
+    if (!this.ctx || !source) return;
+    const now = this.ctx.currentTime;
+    for (const voice of this.activeVoices) {
+      if (voice.source === source) this._fadeVoice(voice, now, MIN_FADE);
+    }
+  }
+
+  replacePlaybackPedalPlan(depth, changes) {
+    const now = this.ctx?.currentTime ?? 0;
+    if (this._pedalDepthAt(now) === depth && this.pedalChanges.filter(c => c.at > now).length === changes.length &&
+        this.pedalChanges.filter(c => c.at > now).every((c, i) => c.at === changes[i].at && c.depth === changes[i].depth)) return;
+    this.pedalDepth = depth;
+    this.pedalChanges = changes.map(change => ({ ...change }));
+    for (const voice of this.activeVoices) {
+      const from = Math.max(now, voice.keyUpAt);
+      if (voice.midi < 89 && from < Math.min(voice.retireAt, voice.endAt)) this._scheduleDamper(voice, from);
+    }
   }
 
   _pedalDepthAt(when) {

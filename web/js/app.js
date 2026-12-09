@@ -10,8 +10,7 @@ const AUDIO_PROFILE_KEY = "jellyfish_audio_profile_v1";
 
 const audio = new PianoAudioEngine();
 const controller = new PianoController(audio, (render) => requestAnimationFrame(render), () => {
-  midi.stopDemo();
-  stageMod?.stopReplay();
+  midi.pausePlayback();
 });
 const midi = new MidiBridge(controller);
 let keyboardView = null;
@@ -50,6 +49,8 @@ function setupDockControls() {
   const octaveReadout = document.getElementById("dock-oct-readout");
   const keyHintsToggle = document.getElementById("dock-keyhints-toggle");
   const stopDemoBtn = document.getElementById("dock-stop-demo");
+  dock.addEventListener("click", (event) => event.target.closest("button")?.blur());
+  dock.addEventListener("change", (event) => event.target.closest("input,select")?.blur());
   const volumeSlider = document.getElementById("dock-volume");
   const noteReadout = document.getElementById("dock-note-readout");
   const pedalReadout = document.getElementById("dock-pedal-readout");
