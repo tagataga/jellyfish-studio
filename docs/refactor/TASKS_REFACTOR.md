@@ -26,7 +26,7 @@
 | T1 资产定版 | 已验收 | 2821944 | Codex | 里程碑 M1；下载与转码由 handoff 在沙箱外执行 |
 | T2 剥离后端 | 已验收 | 9e507c1 | Codex | 建立 `scripts/smoke.mjs` |
 | T3 CSS 清理 | 已验收 | 21991dd | Codex | |
-| T4 声部与踏板 | 待审查 | f24fc78 | Codex | 听感项并入 M2 |
+| T4 声部与踏板 | 待审查 | 229c64f | Codex | 听感项并入 M2 |
 | T5 加载与 iOS | 未开始 | | | 真机项并入 M2 |
 | T6 PianoController | 未开始 | | | |
 | T7 几何与触控视图 | 未开始 | | | 里程碑 M2（合测 T4–T7）；建议拆两次会话 |
