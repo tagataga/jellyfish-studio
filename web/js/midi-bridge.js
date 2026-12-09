@@ -1,5 +1,5 @@
 /** Shared playback facade; live input lives in core/midi-input.js. */
-import { DEMO_PERFORMANCES, parseMidiArrayBuffer } from "./demo-repertoire.js";
+import { DEMO_PERFORMANCES, parseMidiArrayBuffer } from "./core/demo-repertoire.js";
 import { MidiInput } from "./core/midi-input.js";
 import { Transport } from "./core/transport.js";
 export { KEYBOARD_BINDINGS } from "./core/midi-input.js";

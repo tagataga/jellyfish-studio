@@ -19,9 +19,6 @@ const DUAL_UPPER_WHITE_COUNT = 29; // C4 (60) .. C8 (108)
 const DUAL_LOWER_WHITE_COUNT = 23; // A0 (21) .. B3 (59)
 const MIN_KEY_HEIGHT = 114;
 
-const ZOOM_STORAGE_KEY = "jellyfish_keyboard_zoom_v1";
-const MODE_STORAGE_KEY = "jellyfish_keyboard_mode_v1";
-
 export class PianoKeyboardView {
   constructor(container, midiBridge, options = {}) {
     this.container = container;
@@ -29,6 +26,7 @@ export class PianoKeyboardView {
     this.minimapEl = options.minimapEl || null;
     this.onHeightChange = options.onHeightChange || null;
     this.onModeChange = options.onModeChange || null;
+    this.onPreferenceChange = options.onPreferenceChange || null;
     this.controller = midiBridge.controller;
 
     this.keyEls = new Map(); // midi -> HTMLElement
@@ -41,14 +39,16 @@ export class PianoKeyboardView {
     this.geometry = new KeyboardGeometry();
     this.trackRanges = [];
 
-    this.showKeyHints = false;
+    const initial = options.initialPrefs;
+    this.showKeyHints = initial?.keyHints ?? false;
     this.glissandoEnabled = true;
     this.leverVelocityEnabled = true;
     this.gestureLockEnabled = true; // App 内一键开关：屏蔽 iPadOS Safari 多指误触手势
     this.splitKeyEnabled = true;    // 真琴物理：单指按在键缝上同时触发相邻两键（如拇指横按二度）
 
-    this.viewMode = this._loadSavedMode(); // 'zoom' | 'dual88'
-    this.zoomRatio = this._loadSavedZoom();
+    this.viewMode = initial?.mode ?? "zoom";
+    const landscape = window.innerWidth > window.innerHeight && window.innerWidth >= 820;
+    this.zoomRatio = initial?.zoom ?? (landscape ? .68 : .25);
     this.currentHeight = 180;
     this.whiteKeyWidth = 38;
 
@@ -63,7 +63,6 @@ export class PianoKeyboardView {
     this.render();
     this._renderMinimap();
     this._bindBridgeEvents();
-    new ResizeObserver(() => this._refreshGeometry()).observe(this.container);
     this._bindScrollerSync();
 
     this.applyLayout({ preserveCenter: false, save: false });
@@ -72,29 +71,7 @@ export class PianoKeyboardView {
     });
   }
 
-  _loadSavedMode() {
-    try {
-      const m = localStorage.getItem(MODE_STORAGE_KEY);
-      if (m === "dual88" || m === "zoom") return m;
-    } catch {
-      // ignore
-    }
-    return "zoom";
-  }
-
-  _loadSavedZoom() {
-    try {
-      const raw = localStorage.getItem(ZOOM_STORAGE_KEY);
-      if (raw !== null) {
-        const val = Number(raw);
-        if (!Number.isNaN(val)) return Math.max(0, Math.min(1, val));
-      }
-    } catch {
-      // ignore
-    }
-    const isLandscape = window.innerWidth > window.innerHeight && window.innerWidth >= 820;
-    return isLandscape ? 0.68 : 0.25;
-  }
+  refreshGeometry() { this._refreshGeometry(); }
 
   getMaxKeyHeight() {
     const vw = window.innerWidth || 1024;
@@ -115,13 +92,7 @@ export class PianoKeyboardView {
     }
     this.releaseAllPointers();
     this.viewMode = next;
-    if (save) {
-      try {
-        localStorage.setItem(MODE_STORAGE_KEY, next);
-      } catch {
-        // ignore
-      }
-    }
+    if (save) this.onPreferenceChange?.({ mode: next });
     this.render();
     this.applyLayout({ preserveCenter: false, save: false });
     if (next === "zoom") {
@@ -133,13 +104,7 @@ export class PianoKeyboardView {
   applyZoom(ratio, { preserveCenter = true, save = true } = {}) {
     const clamped = Math.max(0, Math.min(1, Number(ratio)));
     this.zoomRatio = clamped;
-    if (save) {
-      try {
-        localStorage.setItem(ZOOM_STORAGE_KEY, clamped.toFixed(3));
-      } catch {
-        // ignore
-      }
-    }
+    if (save) this.onPreferenceChange?.({ zoom: clamped });
     this.applyLayout({ preserveCenter, save: false });
   }
 
@@ -212,13 +177,7 @@ export class PianoKeyboardView {
       scroller.scrollLeft = Math.max(0, Math.min(trackWidth - scroller.clientWidth, targetLeft));
     }
 
-    if (save) {
-      try {
-        localStorage.setItem(ZOOM_STORAGE_KEY, this.zoomRatio.toFixed(3));
-      } catch {
-        // ignore
-      }
-    }
+    if (save) this.onPreferenceChange?.({ zoom: this.zoomRatio });
 
     this._updateMinimapViewport();
     this._refreshGeometry();

@@ -479,6 +479,77 @@ try {
     await click("#dock-stop-demo");
     await page.waitForFunction(() => !document.querySelector('.piano-key[data-active="1"]'));
   });
+  await check("T10.prefsMigration", async () => {
+    const isolated = await browser.newPage({ viewport: desktop });
+    try {
+      const uiErrors = [];
+      isolated.on("pageerror", error => uiErrors.push(error.message));
+      await isolated.addInitScript(() => {
+        if (sessionStorage.getItem("t10-seeded")) return;
+        sessionStorage.setItem("t10-seeded", "true");
+        localStorage.setItem("jellyfish_keyboard_zoom_v1", ".38");
+        localStorage.setItem("jellyfish_keyboard_mode_v1", "dual88");
+        localStorage.setItem("jellyfish_audio_profile_v1", "grand_warm");
+      });
+      const enter = async () => {
+        await isolated.locator("#audio-enter").click();
+        await isolated.locator("#audio-entry").waitFor({ state: "hidden" });
+      };
+      const stored = () => isolated.evaluate(() => ({
+        prefs: JSON.parse(localStorage.getItem("jf_prefs_v1")),
+        legacy: ["jellyfish_keyboard_zoom_v1", "jellyfish_keyboard_mode_v1", "jellyfish_audio_profile_v1"]
+          .map(key => localStorage.getItem(key)),
+      }));
+      await isolated.goto(url);
+      await enter();
+      assert.deepEqual((await stored()).legacy,[null, null, null]);
+      const first = (await stored()).prefs;
+      assert.deepEqual([first.mode,first.zoom,first.profile],["dual88",.38,"grand_warm"]);
+      await isolated.locator('[data-dock-kb-mode="zoom"]').click();
+      await isolated.locator("#dock-zoom-slider").evaluate(el => {
+        el.value = "62"; el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await isolated.locator("#dock-audio-profile").selectOption("bright_concert");
+      await isolated.locator("#dock-volume").evaluate(el => {
+        el.value = ".54"; el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await isolated.locator("#dock-keyhints-toggle").check();
+      await isolated.locator("#stage-tuning-btn").click();
+      await isolated.locator("#stage-space-btn").click();
+      await isolated.locator("#open-settings-btn").click();
+      const setting = key => isolated.locator('#settings-dialog [data-pref="' + key + '"]');
+      await setting("velocityHints").check();
+      await setting("glissando").uncheck();
+      await setting("splitKey").uncheck();
+      await setting("gestureLock").uncheck();
+      await setting("leverVelocity").uncheck();
+      await isolated.locator("#settings-dialog [data-close-dialog]").click();
+      const expected = {profile:"bright_concert",volume:.54,zoom:.62,mode:"zoom",keyHints:true,
+        tuning:442,space:"hall",velocityHints:true,glissando:false,splitKey:false,gestureLock:false,leverVelocity:false};
+      assert.deepEqual((await stored()).prefs,expected);
+      await isolated.reload();
+      await enter();
+      assert.deepEqual(await stored(),{prefs:expected,legacy:[null,null,null]});
+      assert.equal(await isolated.locator("#dock-zoom-slider").inputValue(),"62");
+      assert.equal(await isolated.locator("#dock-audio-profile").inputValue(),"bright_concert");
+      assert.equal(await isolated.locator("#dock-volume").inputValue(),"0.54");
+      assert.equal(await isolated.locator("#dock-keyhints-toggle").isChecked(),true);
+      assert.equal(await isolated.locator("#stage-tuning-btn").textContent(),"442 Hz");
+      assert.equal(await isolated.locator("#stage-space-btn").textContent(),"Hall");
+      assert.equal(await isolated.locator("#stage-gliss-btn").getAttribute("aria-pressed"),"false");
+      assert.equal(await isolated.locator("#stage-splitkey-btn").getAttribute("aria-pressed"),"false");
+      assert.equal(await isolated.locator("#stage-gesture-lock").getAttribute("aria-pressed"),"false");
+      await isolated.locator("#stage-lever-btn").click();
+      await isolated.locator("#stage-velocity-hints").waitFor({ state: "visible" });
+      await isolated.locator("#open-settings-btn").click();
+      assert.equal(await setting("leverVelocity").isChecked(),true);
+      assert.equal(await setting("velocityHints").isChecked(),true);
+      assert.match(await isolated.locator("#settings-dialog").textContent(),/Apache-2\.0.*MIT/s);
+      assert.deepEqual(uiErrors,[]);
+    } finally {
+      await isolated.close();
+    }
+  });
   await check("S9.consoleNetwork", async () => {
     await page.waitForLoadState("networkidle", { timeout: 8000 });
     const details = problems.slice(0, 10);

@@ -11,8 +11,11 @@
 import { ChordDetector, formatNote } from "../core/chord-detector.js";
 import { renderStaffSvg } from "./staff-svg.js";
 import { exportMidiFile, exportScorePdfFile } from "./export-utils.js";
-import { DEMO_PERFORMANCES, parseMidiArrayBuffer } from "../demo-repertoire.js";
+import { DEMO_PERFORMANCES, parseMidiArrayBuffer } from "../core/demo-repertoire.js";
 
+const SPACE_OPTIONS = [
+  { id: "dry", label: "Dry" }, { id: "salon", label: "Salon" }, { id: "hall", label: "Hall" },
+];
 const PC_STAFF_SPEC = [
   { letter: "C", acc: "" },
   { letter: "D", acc: "b" },
@@ -90,12 +93,13 @@ export const ICON_ZOOM_1TO1 = `
 `;
 
 export class StageModule {
-  constructor({ rootEl, midiBridge, controller, keyboardView, notify }) {
+  constructor({ rootEl, midiBridge, controller, keyboardView, prefs, notify }) {
     this.root = rootEl;
     this.midi = midiBridge;
     this.controller = controller;
     this.keyboard = keyboardView;
     this.notify = notify;
+    this.prefs = prefs;
     this.localSessionScores = [];
     this.chord = new ChordDetector();
     this.chord.on("chord:change", detail => this._renderHarmony(detail));
@@ -141,11 +145,38 @@ export class StageModule {
 
     this.render();
     this._bindEvents();
+    this._applyPrefs(prefs.get());
+    prefs.subscribe(state => this._applyPrefs(state));
     this._bindMidi();
     window.addEventListener("layout:dock-resized", () => {
       if (this.scoreMode && this.pdfDoc) this._schedulePdfRender(80);
     });
     this.syncKeyboardModeUi(this.keyboard.viewMode);
+  }
+
+  _applyPrefs(state) {
+    const prev = this._appliedPrefs;
+    if (state.tuning !== prev?.tuning) this.controller.setTuning(state.tuning);
+    if (state.space !== prev?.space) this.controller.setSpace(state.space);
+    if (state.glissando !== prev?.glissando) this.keyboard.setGlissando(state.glissando);
+    if (state.leverVelocity !== prev?.leverVelocity) this.keyboard.setLeverVelocity(state.leverVelocity);
+    if (state.splitKey !== prev?.splitKey) this.keyboard.setSplitKey(state.splitKey);
+    if (state.gestureLock !== prev?.gestureLock) this.keyboard.setGestureLock(state.gestureLock);
+    this.gestureLockEnabled = state.gestureLock;
+    const control = (selector, flag, label) => {
+      const element = this.root.querySelector(selector);
+      element.classList.toggle("is-active", flag);
+      element.setAttribute("aria-pressed", String(flag));
+      if (label) element.textContent = label;
+    };
+    control("#stage-tuning-btn", state.tuning === 442, state.tuning + " Hz");
+    control("#stage-space-btn", state.space !== "dry", SPACE_OPTIONS.find(space => space.id === state.space).label);
+    control("#stage-lever-btn", state.leverVelocity, state.leverVelocity ? "pp—ff" : "mf");
+    control("#stage-gliss-btn", state.glissando);
+    control("#stage-splitkey-btn", state.splitKey);
+    control("#stage-gesture-lock", state.gestureLock);
+    this.root.querySelector("#stage-velocity-hints").hidden = !state.velocityHints || !state.leverVelocity;
+    this._appliedPrefs = state;
   }
 
   _rebuildScoreSelect() {
@@ -192,6 +223,7 @@ export class StageModule {
           <div class="stage-chord-zone">
             <div class="stage-chord-row">
               <div class="stage-chord-name tabular" id="stage-chord-name">Jellyfish</div>
+              <small id="stage-velocity-hints" hidden>力度区：键根 pp · 中段 mf · 键尖 ff</small>
               <div class="dyn-meter" id="stage-dyn-meter" title="Steinway 3-Layer Dynamics (pp / mf / ff)">
                 <span data-dyn="pp">pp</span>
                 <span data-dyn="mf">mf</span>
@@ -707,16 +739,6 @@ export class StageModule {
       this._schedulePdfRender(30);
     });
 
-    // ResizeObserver 自动感知琴键缩放或屏幕旋转，实时重新铺满琴键以外全部空间
-    if (typeof ResizeObserver !== "undefined") {
-      this._scoreResizeObs = new ResizeObserver(() => {
-        if (this.scoreMode && this.pdfDoc) {
-          this._schedulePdfRender(90);
-        }
-      });
-      this._scoreResizeObs.observe(pagesViewport);
-    }
-
     // 实时五线谱演奏流：回放 / 导出 MIDI / 导出 PDF / 清空
     this.root.querySelector("#stage-replay-btn").addEventListener("click", () => this._toggleReplay());
     this.root.querySelector("#stage-export-midi").addEventListener("click", () => {
@@ -741,70 +763,20 @@ export class StageModule {
     });
     this.root.querySelector("#stage-clear-history").addEventListener("click", () => this._clearCapture());
 
-    // 440 / 442 Hz
-    const tuningBtn = this.root.querySelector("#stage-tuning-btn");
-    tuningBtn.addEventListener("click", () => {
-      const next = this.controller.tuningA4 === 440 ? 442 : 440;
-      this.controller.setTuning(next);
-      tuningBtn.textContent = `${next} Hz`;
-      tuningBtn.classList.toggle("is-active", next === 442);
-      this.notify?.(`A4 = ${next} Hz`);
+    const bind = (selector, run) => this.root.querySelector(selector).addEventListener("click", run);
+    bind("#stage-tuning-btn", () => {
+      const next = this.prefs.get().tuning === 440 ? 442 : 440;
+      this.prefs.set({ tuning: next });
+      this.notify?.("A4 = " + next + " Hz");
     });
-
-    // 声场三档（Dry / Salon / Hall）
-    const spaces = [
-      { id: "dry", label: "Dry" },
-      { id: "salon", label: "Salon" },
-      { id: "hall", label: "Hall" },
-    ];
-    let spaceIdx = 1;
-    const spaceBtn = this.root.querySelector("#stage-space-btn");
-    spaceBtn.addEventListener("click", () => {
-      spaceIdx = (spaceIdx + 1) % spaces.length;
-      const sp = spaces[spaceIdx];
-      this.controller.setSpace(sp.id);
-      spaceBtn.textContent = sp.label;
-      spaceBtn.classList.toggle("is-active", sp.id !== "dry");
+    bind("#stage-space-btn", () => {
+      const index = SPACE_OPTIONS.findIndex(space => space.id === this.prefs.get().space);
+      this.prefs.set({ space: SPACE_OPTIONS[(index + 1) % SPACE_OPTIONS.length].id });
     });
-
-    // 动态力度（pp—ff vs mf）
-    const leverBtn = this.root.querySelector("#stage-lever-btn");
-    leverBtn.addEventListener("click", () => {
-      const next = !this.keyboard.leverVelocityEnabled;
-      this.keyboard.setLeverVelocity(next);
-      leverBtn.textContent = next ? "pp—ff" : "mf";
-      leverBtn.classList.toggle("is-active", next);
-    });
-
-    // 滑奏开关（gliss.）
-    const glissBtn = this.root.querySelector("#stage-gliss-btn");
-    glissBtn.addEventListener("click", () => {
-      const next = !this.keyboard.glissandoEnabled;
-      this.keyboard.setGlissando(next);
-      glissBtn.classList.toggle("is-active", next);
-    });
-
-    // 单指跨缝双键开关（拇指/单指压在两键缝隙上同时响两音）
-    const splitBtn = this.root.querySelector("#stage-splitkey-btn");
-    splitBtn.addEventListener("click", () => {
-      const next = !this.keyboard.splitKeyEnabled;
-      this.keyboard.setSplitKey(next);
-      splitBtn.classList.toggle("is-active", next);
-      this.notify?.(next ? "已开启单指跨缝双键（按键缝可同时发两音）" : "已切回严格单键触发");
-    });
-
-    // App 内一键防误触手势锁（控制 Safari 多指/三指/缩放拦截）
-    const gestureLockBtn = this.root.querySelector("#stage-gesture-lock");
-    gestureLockBtn.addEventListener("click", () => {
-      this.gestureLockEnabled = !this.gestureLockEnabled;
-      this.keyboard.setGestureLock(this.gestureLockEnabled);
-      gestureLockBtn.classList.toggle("is-active", this.gestureLockEnabled);
-      this.notify?.(
-        this.gestureLockEnabled
-          ? "已锁定防误触手势（屏蔽三指栏与双指缩放；iPad 四/五指退桌面请用系统引导式访问）"
-          : "已关闭手势锁（恢复 Safari 默认多指手势）"
-      );
-    });
+    for (const [selector, key] of [
+      ["#stage-lever-btn", "leverVelocity"], ["#stage-gliss-btn", "glissando"],
+      ["#stage-splitkey-btn", "splitKey"], ["#stage-gesture-lock", "gestureLock"],
+    ]) bind(selector, () => this.prefs.set({ [key]: !this.prefs.get()[key] }));
 
     // 纯享全屏
     const pureBtn = this.root.querySelector("#stage-pure-btn");
@@ -886,11 +858,6 @@ export class StageModule {
       }
     });
 
-    window.addEventListener("resize", () => {
-      if (this.scoreMode && this.pdfDoc) {
-        this._renderPdfPages();
-      }
-    });
   }
 
   _setScoreMode(flag) {

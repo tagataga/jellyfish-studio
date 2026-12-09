@@ -130,13 +130,22 @@
   <dialog class="studio-dialog" id="settings-dialog" aria-labelledby="settings-title">
     <form method="dialog" id="settings-form" class="dialog-form">
       <div class="dialog-head">
-        <h3 id="settings-title">关于 Jellyfish Studio</h3>
+        <h3 id="settings-title">设置 / 关于 Jellyfish Studio</h3>
         <button type="submit" class="icon-close" data-close-dialog aria-label="关闭">×</button>
       </div>
+      <fieldset class="settings-preferences">
+        <legend>演奏手感</legend>
+        <label><input type="checkbox" data-pref="glissando"> 滑奏</label>
+        <label><input type="checkbox" data-pref="leverVelocity"> 杠杆力度</label>
+        <label><input type="checkbox" data-pref="splitKey"> 一指双键</label>
+        <label><input type="checkbox" data-pref="gestureLock"> 防误触手势锁</label>
+        <label><input type="checkbox" data-pref="velocityHints"> 显示力度区提示</label>
+      </fieldset>
+      <p id="settings-midi-status" role="status">MIDI 未连接</p>
       <div class="dialog-note">
         <p>Steinway B 采样来自 University of Iowa Musical Instrument Samples（Iowa MIS）。</p>
         <p>示范 MIDI 来自 ASAP Dataset（CC BY-NC-SA 4.0）。本站非商业使用。</p>
-        <p>PDF 阅读由 PDF.js 提供（Apache-2.0）。</p>
+        <p>PDF 阅读由 PDF.js 提供（Apache-2.0）；Jellyfish Studio 代码采用 MIT 许可。</p>
       </div>
     </form>
   </dialog>
@@ -144,6 +153,6 @@
   <div class="toast-host" id="toast-host" aria-live="polite"></div>
 
   <script src="vendor/pdfjs/pdf.min.js"></script>
-  <script type="module" src="js/app.js"></script>
+  <script type="module" src="js/ui/app.js"></script>
 </body>
 </html>
