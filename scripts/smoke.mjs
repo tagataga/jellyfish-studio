@@ -550,6 +550,57 @@ try {
       await isolated.close();
     }
   });
+  await check("T11.offlineReload", async () => {
+    const fresh = await browser.newContext(options.device ? devices["iPhone 13"] : { viewport: desktop });
+    try {
+      const tab = await fresh.newPage();
+      const warmup = new URL("./__pwa-smoke-probe", url).href;
+      await fresh.route(warmup, route => route.fulfill({ contentType: "text/html", body: "<title>PWA cache isolation probe</title>" }));
+      await tab.goto(warmup);
+      await tab.evaluate(async () => {
+        await caches.open("jf-shell-obsolete-smoke");
+        await caches.open("unrelated-app-smoke");
+      });
+      await tab.addInitScript(() => {
+        window.offlineSampleStarts = 0;
+        const start = AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start = function (...args) {
+          if (this.buffer) window.offlineSampleStarts += 1;
+          return start.apply(this, args);
+        };
+      });
+      await tab.goto(url);
+      await tab.locator("#audio-enter").click();
+      await tab.waitForFunction(() => Boolean(navigator.serviceWorker?.controller), null, { timeout: 20000 });
+      const media = await tab.evaluate(async () =>
+        (await (await fetch("assets/samples/v1/manifest.json")).json()).map(row => row.url));
+      assert.equal(media.length > 100, true, "expected complete sample manifest");
+      await tab.waitForFunction(async paths => {
+        const cache = await caches.open("jf-samples-v1");
+        const cached = new Set((await cache.keys()).map(req => req.url));
+        return paths.every(path => cached.has(new URL(path, location.href).href));
+      }, media, { timeout: 30000, polling: 250 });
+      const keys = await tab.evaluate(() => caches.keys());
+      assert(keys.includes("unrelated-app-smoke"), "activation removed an unrelated cache");
+      assert(!keys.includes("jf-shell-obsolete-smoke"), "activation kept an obsolete Jellyfish shell");
+
+      await fresh.setOffline(true);
+      await tab.reload();
+      await tab.locator("#audio-enter").click();
+      await tab.locator("#toast-host").getByText(/施坦威采样就绪/).waitFor({timeout:15000});
+      const before = await tab.evaluate(() => window.offlineSampleStarts);
+      const key = tab.locator('.piano-key[data-midi="60"]');
+      await key.scrollIntoViewIfNeeded();
+      const box = await key.boundingBox();
+      assert(box, "offline C4 not rendered");
+      await key.dispatchEvent("pointerdown",{pointerType:"touch",pointerId:14,isPrimary:true,bubbles:true,
+        cancelable:true,clientX:box.x+box.width*.5,clientY:box.y+box.height*.8});
+      await tab.waitForFunction(n => window.offlineSampleStarts > n,before);
+      await key.dispatchEvent("pointerup",{pointerType:"touch",pointerId:14,bubbles:true});
+    } finally {
+      await fresh.close();
+    }
+  });
   await check("S9.consoleNetwork", async () => {
     await page.waitForLoadState("networkidle", { timeout: 8000 });
     const details = problems.slice(0, 10);

@@ -1,8 +1,8 @@
 {
   "id": "./jellyfish-studio",
-  "name": "Jellyfish Studio",
+  "name": "Jellyfish Studio · 88 键钢琴演奏台",
   "short_name": "Jellyfish",
-  "description": "Jellyfish Studio · 施坦威 88 键等比例大键盘演奏台、古典识谱与练琴工作室",
+  "description": "88 键钢琴演奏台，支持 MIDI、PDF 乐谱和离线演奏。",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

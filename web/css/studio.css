@@ -1,6 +1,10 @@
 /* Jellyfish Studio · 深海极简未来感与施坦威演奏台样式 */
 
 :root {
+  --jf-glow-a: #8cd4ff;
+  --jf-glow-b: #e8f1ff;
+  --jf-glow-c: #d9b06a;
+  --jf-ripple-color: #7bcfff;
   --bg: #070a10;
   --surface: #0f141e;
   --surface-elevated: #161d2b;
@@ -223,8 +227,8 @@ textarea {
   z-index: 40;
   padding-top: env(safe-area-inset-top, 0px);
   background: rgba(7, 10, 16, 0.78);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+
+
   border-bottom: 1px solid var(--border);
 }
 
@@ -369,8 +373,8 @@ body.view-is-stage.is-pure-stage .workspace-main {
   font-size: 0.78rem;
   line-height: 1.2;
   cursor: pointer;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+
+
   transition: color 150ms var(--ease), border-color 150ms var(--ease), background-color 150ms var(--ease);
 }
 
@@ -432,7 +436,7 @@ body.view-is-stage.is-pure-stage .workspace-main {
 }
 
 .jf-ripple {
-  stroke: var(--jf-glow-a, #7bcfff);
+  stroke: var(--jf-ripple-color);
   stroke-width: 1.2;
   opacity: 0;
   transform-origin: 180px 138px;
@@ -464,8 +468,8 @@ body.view-is-stage.is-pure-stage .workspace-main {
   border: 1px solid rgba(190, 218, 255, 0.12);
   border-radius: 16px;
   padding: 6px 12px 8px;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+
+
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -603,8 +607,8 @@ body.view-is-stage.is-pure-stage .workspace-main {
   font-weight: 500;
   cursor: pointer;
   touch-action: none;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+
+
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 240, 210, 0.08);
   transition: background 110ms var(--ease), border-color 110ms var(--ease), box-shadow 110ms var(--ease), transform 90ms var(--ease);
 }
@@ -644,8 +648,8 @@ body.view-is-stage.is-pure-stage .workspace-main {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+
+
 }
 
 .sustain-lock-btn.is-active {
@@ -792,8 +796,8 @@ body.view-is-stage.is-pure-stage .workspace-main {
   background: rgba(9, 13, 21, 0.84);
   color: var(--text);
   font-size: 0.78rem;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+
+
   cursor: pointer;
 }
 
@@ -810,8 +814,8 @@ body.view-is-stage.is-pure-stage .workspace-main {
   padding: 5px 12px;
   background: rgba(8, 12, 20, 0.92);
   border-top: 1px solid rgba(190, 218, 255, 0.14);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+
+
   z-index: 10;
   flex-shrink: 0;
 }
@@ -2093,8 +2097,8 @@ body.view-is-stage.is-pure-stage .workspace-main {
   bottom: 0;
   z-index: 45;
   background: rgba(9, 13, 21, 0.94);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+
+
   border-top: 1px solid rgba(190, 218, 255, 0.16);
   box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.48);
 }
@@ -2430,7 +2434,7 @@ body.view-is-stage.is-pure-stage .workspace-main {
 
 .studio-dialog::backdrop {
   background: rgba(6, 7, 9, 0.72);
-  backdrop-filter: blur(4px);
+
 }
 
 .dialog-form {

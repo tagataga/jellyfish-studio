@@ -36,9 +36,9 @@ export function buildOneLineJellyfishSvg(idPrefix = "jf") {
     <svg class="jf-svg" viewBox="0 0 360 400" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <defs>
         <linearGradient id="${idPrefix}-stroke" x1="60" y1="40" x2="300" y2="360" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="var(--jf-glow-a, #8cd4ff)" stop-opacity="0.92" />
-          <stop offset="52%" stop-color="var(--jf-glow-b, #e8f1ff)" stop-opacity="0.72" />
-          <stop offset="100%" stop-color="var(--jf-glow-c, #d9b06a)" stop-opacity="0.45" />
+          <stop offset="0%" stop-color="var(--jf-glow-a)" stop-opacity="0.92" />
+          <stop offset="52%" stop-color="var(--jf-glow-b)" stop-opacity="0.72" />
+          <stop offset="100%" stop-color="var(--jf-glow-c)" stop-opacity="0.45" />
         </linearGradient>
       </defs>
       <circle class="jf-ripple jf-ripple--1" cx="180" cy="138" r="56" />
