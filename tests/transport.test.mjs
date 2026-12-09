@@ -8,12 +8,13 @@ import { Transport } from "../web/js/core/transport.js";
 
 function harness() {
   let now = 0, next = 1;
-  const intervals = new Map(), frames = new Map(), audio = [], visual = [], cancelled = [], state = [];
+  const intervals = new Map(), frames = new Map(), audio = [], visual = [], cancelled = [], finished = [], state = [];
   const transport = new Transport({
     now: () => now,
-    scheduleAudio: (ev, at, source) => audio.push([ev.type, ev.midi, at, source]),
+    scheduleAudio: (ev, at, source) => audio.push([ev.type, ev.midi ?? ev.depth, at, source]),
     emitVisual: (ev, at, source) => visual.push([ev.type, ev.midi, at, source]),
     cancelPlayback: source => cancelled.push(source),
+    finishPlayback: source => finished.push(source),
     emit: (type, value) => state.push([type, value]),
     setIntervalFn: (cb, ms) => { assert.equal(ms, 25); intervals.set(next, cb); return next++; },
     clearIntervalFn: id => intervals.delete(id),
@@ -25,7 +26,7 @@ function harness() {
     if (tick) for (const cb of [...intervals.values()]) cb();
     if (frame) for (const [id, cb] of [...frames]) { frames.delete(id); cb(); }
   }
-  return {transport,advance,audio,visual,cancelled,state,frames,intervals};
+  return {transport,advance,audio,visual,cancelled,finished,state,frames,intervals};
 }
 
 const music = {
@@ -84,8 +85,8 @@ test("load replaces source; tempo is clamped and active tempo changes cancel old
  assert.equal(intervals.size,0);
 });
 
-test("natural end flushes last visual before cancelling and stops replay cleanly",()=>{
- const {transport,advance,audio,visual,cancelled,intervals}=harness();
+test("natural end flushes last visual before finishing and does not hard-cancel",()=>{
+ const {transport,advance,audio,visual,cancelled,finished,intervals}=harness();
  transport.load({durationMs:0,events:[{ms:0,type:"noteon",midi:60}]},"file");
  transport.play();
  advance(.08,{frame:false});
@@ -95,8 +96,13 @@ test("natural end flushes last visual before cancelling and stops replay cleanly
  assert.equal(visual.length,1);
  advance(.10);
  assert.equal(intervals.size,0);
- assert.deepEqual(cancelled,["file"]);
+ advance(.20);
+ assert.deepEqual(finished,["file"]);
+ assert.deepEqual(cancelled,[]);
  transport.play();
+ transport.pause();
+ assert.deepEqual(finished,["file"]);
+ assert.deepEqual(cancelled,["file"]);
  assert.equal(audio.length,2);
 });
 
@@ -228,4 +234,70 @@ test("disconnecting one Web MIDI port releases only that port", async t => {
   access.onstatechange({port:first});
   assert.deepEqual(calls,[["releaseSource","midi:first"]]);
   assert.deepEqual(bridge.connectedDevices,["Second"]);
+});
+
+
+test("seek, tempo change and resume restore the current fractional pedal first", () => {
+  const {transport:t, advance, audio, visual} = harness();
+  t.load({events:[
+    {type:"pedal",ms:0,depth:.65}, {type:"noteon",ms:220,midi:60},
+    {type:"pedal",ms:400,depth:.25}, {type:"noteon",ms:600,midi:64},
+    {type:"pedal",ms:900,depth:0}, {type:"noteoff",ms:1100,midi:64},
+  ]}, "file");
+  const scheduled = () => audio.map(e => e.slice(0,2));
+  t.play();
+  audio.length = 0;
+  t.seek(200);
+  assert.deepEqual(scheduled(), [["pedal",.65], ["noteon",60]]);
+  assert.ok(audio[0][2] < audio[1][2]);
+  advance(.31);
+  assert.deepEqual(visual[0].slice(0,1),["pedal"]);
+  audio.length = 0;
+  t.setTempo(1.5);
+  assert.deepEqual(scheduled(), [["pedal",.25], ["noteon",64]]);
+  t.pause(); // still before the new lead has elapsed
+  assert.ok(t.snapshot().positionMs > 480);
+  audio.length = 0;
+  t.resume();
+  assert.deepEqual(scheduled(), [["pedal",.25], ["noteon",64]]);
+  audio.length = 0;
+  t.seek(900);
+  assert.deepEqual(scheduled(), [["pedal",0]]);
+});
+
+test("natural audio finish releases unmatched playback notes only, with no forced fade", () => {
+  const engine = new PianoAudioEngine({context:{currentTime:.4}});
+  const voice = {midi:60,source:"transport:file",startAt:.05,endAt:2,retireAt:Infinity,keyUpAt:Infinity};
+  const ended = {...voice,keyUpAt:.2};
+  const live = {...voice,source:null};
+  const reserved = {...voice,startAt:.6};
+  engine.activeVoices = new Set([ended,voice,live,reserved]);
+  const dampers = [];
+  engine._scheduleDamper = (...args) => dampers.push(args);
+  engine._fadeVoice = () => assert.fail("natural end truncated a tail");
+  engine.finishPlaybackSource("transport:file");
+  assert.deepEqual(dampers, [[voice,.4]]);
+  assert.equal(ended.keyUpAt,.2);
+  assert.equal(live.keyUpAt,Infinity);
+  assert.equal(reserved.keyUpAt,Infinity);
+});
+
+test("controller natural finish restores live pedal lock without hard-cancelling playback", () => {
+  const calls=[];
+  const audio={ctx:{currentTime:0},noteOn(){},
+    setPedalDepth(){},replacePlaybackPedalPlan:(...a)=>calls.push(["plan",...a]),
+    cancelPlaybackSource:()=>assert.fail("natural end must not cancel"),
+    finishPlaybackSource:(...a)=>calls.push(["finish",...a])};
+  const c=new PianoController(audio,()=>{},()=>{});
+  c.press(60,.7,"touch:1");
+  c.setPedal(1,"ui-lock");
+  c.schedulePlayback({type:"pedal",depth:.55},.05,"file");
+  c.displayPlayback({type:"noteon",midi:64,velocity:.6},.06,"file");
+  c.displayPlayback({type:"pedal",depth:.55},.05,"file");
+  audio.ctx.currentTime=.1;
+  c.finishPlayback("file");
+  assert.equal(c.notes.has(64),false);
+  assert.equal(c.notes.get(60).has("touch:1"),true);
+  assert.equal(c.pedalLocked,true);
+  assert.deepEqual(calls.slice(-2), [["plan",1,[]],["finish","transport:file"]]);
 });

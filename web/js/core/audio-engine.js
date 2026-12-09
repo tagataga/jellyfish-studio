@@ -752,6 +752,18 @@ export class PianoAudioEngine extends EventTarget {
     }
   }
 
+  finishPlaybackSource(source) {
+    if (!this.ctx || !source) return;
+    const now = this.ctx.currentTime;
+    // Release notes without a matching note-off, but let notes in release decay.
+    for (const voice of this.activeVoices) {
+      if (voice.source !== source || voice.keyUpAt !== Infinity ||
+          voice.startAt > now || now >= Math.min(voice.retireAt, voice.endAt)) continue;
+      voice.keyUpAt = now;
+      if (voice.midi < 89) this._scheduleDamper(voice, now);
+    }
+  }
+
   replacePlaybackPedalPlan(depth, changes) {
     const now = this.ctx?.currentTime ?? 0;
     if (this._pedalDepthAt(now) === depth && this.pedalChanges.filter(c => c.at > now).length === changes.length &&

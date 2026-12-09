@@ -444,6 +444,28 @@ try {
     await seek(0);
     await click("#stage-transport-pause");
     await sounding.waitFor({ state: "attached" });
+    // Exercise the app's actual visibility handler with synthetic background/foreground.
+    const visibility = hidden => page.evaluate(value => {
+      if (value) Object.defineProperty(document, "hidden", {value:true, configurable:true});
+      else delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+    try {
+      await visibility(true);
+      await page.waitForFunction(() => !document.querySelector('.piano-key[data-active="1"]'));
+      assert.equal(await page.locator("#stage-transport-pause").textContent(), "\u7ee7\u7eed");
+      const hiddenStarts = await countStarts();
+      await page.waitForTimeout(160);
+      assert.equal(await countStarts(), hiddenStarts, "background must not schedule more sounds");
+    } finally {
+      await visibility(false);
+    }
+    assert.equal(await page.locator("#stage-transport-pause").textContent(), "\u7ee7\u7eed");
+    await seek(0);
+    const beforeResume = await countStarts();
+    await click("#stage-transport-pause");
+    await expectSound(beforeResume);
+    await sounding.waitFor({ state: "attached" });
     await page.locator("#stage-transport-tempo").selectOption("1.5");
     await page.waitForFunction(() => !document.querySelector('.piano-key[data-active="1"]'));
     await click("#stage-jukebox-close");

@@ -20,6 +20,7 @@ export class MidiBridge extends MidiInput {
       scheduleAudio: (event, when, source) => controller.schedulePlayback(event, when, source),
       emitVisual: (event, when, source) => controller.displayPlayback(event, when, source),
       cancelPlayback: source => controller.cancelPlayback(source),
+      finishPlayback: source => controller.finishPlayback(source),
       emit: (type, state) => this._transportEvent(type, state),
       requestFrame: cb => window.requestAnimationFrame(cb),
       cancelFrame: id => window.cancelAnimationFrame(id),

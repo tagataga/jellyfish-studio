@@ -137,8 +137,17 @@ export class PianoController extends EventBus {
   }
 
   cancelPlayback(source) {
-    const owner = source === "replay" ? "replay" : "demo";
     this.audio.cancelPlaybackSource("transport:" + source);
+    this._clearPlaybackState(source);
+  }
+
+  finishPlayback(source) {
+    this._clearPlaybackState(source);
+    this.audio.finishPlaybackSource("transport:" + source);
+  }
+
+  _clearPlaybackState(source) {
+    const owner = source === "replay" ? "replay" : "demo";
     this.releaseSource(owner, true);
     this.playbackVisualOwners.delete(owner);
     this.playbackOwner = null;

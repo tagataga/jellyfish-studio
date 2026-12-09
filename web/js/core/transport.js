@@ -4,6 +4,7 @@ export class Transport {
     this.scheduleAudio = options.scheduleAudio;
     this.emitVisual = options.emitVisual;
     this.cancelPlayback = options.cancelPlayback;
+    this.finishPlayback = options.finishPlayback;
     this.emit = options.emit ?? (() => {});
     this.setIntervalFn = options.setIntervalFn ?? ((callback, ms) => globalThis.setInterval(callback, ms));
     this.clearIntervalFn = options.clearIntervalFn ?? (id => globalThis.clearInterval(id));
@@ -102,10 +103,17 @@ export class Transport {
     this.timer = this.setIntervalFn(() => { if (generation === this.generation) this.tick(); }, this.tickMs);
     this.scheduleFrame();
     this.emit('transport:state', this.snapshot());
-    if (generation === this.generation) this.tick();
+    if (generation !== this.generation) return;
+    const pedal = this.pedalAtStart();
+    if (pedal) {
+      this.scheduleAudio(pedal, this.anchorSec, this.source);
+      if (generation !== this.generation) return;
+      this.visualQueue.push({ ev: pedal, when: this.anchorSec });
+    }
+    this.tick();
   }
 
-  teardown() {
+  teardown(naturalEnd = false) {
     this.generation += 1;
     const wasRunning = this.timer !== null;
     if (wasRunning) {
@@ -117,7 +125,8 @@ export class Transport {
       this.frameId = null;
     }
     if (wasRunning) {
-      this.cancelPlayback(this.source);
+      if (naturalEnd) this.finishPlayback(this.source);
+      else this.cancelPlayback(this.source);
     }
     this.visualQueue = [];
   }
@@ -166,7 +175,7 @@ export class Transport {
     if (this.cursor >= this.events.length && this.visualQueue.length === 0 && nowSec >= endSec + 0.05) {
       this.positionMs = this.durationMs;
       this.state = 'stopped';
-      this.teardown();
+      this.teardown(true);
       this.emit('transport:state', this.snapshot());
     }
   }
@@ -178,8 +187,23 @@ export class Transport {
     return index;
   }
 
+  pedalAtStart() {
+    // If a real CC64 lands at the new position, let it supply the depth.
+    for (let i = this.cursor; this.events[i]?.ms === this.startPosition; i++) {
+      if (this.events[i].type === 'pedal') return null;
+    }
+    for (let i = this.cursor - 1; i >= 0; i--) {
+      const event = this.events[i];
+      if (event.type !== 'pedal') continue;
+      const depth = event.depth ?? Number(Boolean(event.down));
+      return depth > 0 ? { type: 'pedal', depth, ms: this.startPosition } : null;
+    }
+    return null;
+  }
+
   trackPosition() {
-    return this.clampPosition(this.startPosition + (this.now() - this.anchorSec) * 1000 * this.tempo);
+    const elapsed = Math.max(0, this.now() - this.anchorSec);
+    return this.clampPosition(this.startPosition + elapsed * 1000 * this.tempo);
   }
 
   clampPosition(ms) {
