@@ -7,7 +7,7 @@
  * - 10 指独立 PointerId 多点触控 + 杠杆 Y 轴力度 + 可选滑奏 + 防误触滚屏
  */
 
-import { midiToNoteName } from "./audio-engine.js";
+import { midiToNoteName, PEDAL_ZONES } from "./audio-engine.js";
 
 const BLACK_PITCH_CLASSES = new Set([1, 3, 6, 8, 10]);
 
@@ -35,11 +35,10 @@ export class PianoKeyboardView {
     this.minimapEl = options.minimapEl || null;
     this.onHeightChange = options.onHeightChange || null;
     this.onModeChange = options.onModeChange || null;
-    this.onSustainChange = options.onSustainChange || null;
+    this.controller = midiBridge.controller;
 
     this.keyEls = new Map(); // midi -> HTMLElement
     this.activePointers = new Map(); // pointerId -> Set<number>（支持单指跨缝同时按 2 键）
-    this.midiHoldCounts = new Map(); // midi -> active touch count
 
     this.showKeyHints = false;
     this.glissandoEnabled = true;
@@ -52,9 +51,6 @@ export class PianoKeyboardView {
     this.currentHeight = 180;
     this.whiteKeyWidth = 38;
 
-    this.sustainLocked = false;
-    this.sustainMomentary = false;
-    this._sustainPointerId = null;
     this._inlineSustainBtn = null;
     this._inlineSustainLock = null;
 
@@ -248,10 +244,9 @@ export class PianoKeyboardView {
     this.splitKeyEnabled = Boolean(flag);
   }
 
-  syncExternalSustain(down, locked = null) {
-    if (locked !== null) this.sustainLocked = Boolean(locked);
-    this._inlineSustainBtn?.classList.toggle("is-down", Boolean(down || this.sustainLocked));
-    this._inlineSustainLock?.classList.toggle("is-active", this.sustainLocked);
+  syncExternalSustain(down, locked) {
+    this._inlineSustainBtn?.classList.toggle("is-down", down);
+    this._inlineSustainLock?.classList.toggle("is-active", locked);
   }
 
   _buildKeyRangeTrack(startMidi, endMidi, totalColumns, startColOffset = 0) {
@@ -367,42 +362,18 @@ export class PianoKeyboardView {
       this._inlineSustainBtn = pedBtn;
       this._inlineSustainLock = pedLock;
 
-      const emitSustain = () => {
-        const down = this.sustainLocked || this.sustainMomentary;
-        this.syncExternalSustain(down, this.sustainLocked);
-        this.onSustainChange?.({ down, locked: this.sustainLocked });
-      };
-
+      this.syncExternalSustain(this.controller.depth >= PEDAL_ZONES.damp, this.controller.pedalLocked);
       pedBtn.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
       pedBtn.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
       pedBtn.addEventListener("pointerdown", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        this._sustainPointerId = e.pointerId;
-        this.sustainMomentary = true;
-        emitSustain();
+        this.controller.setPedal(1, `touch:${e.pointerId}`);
       });
-      const releaseIfSustainPointer = (e) => {
-        if (this._sustainPointerId === null || e.pointerId !== this._sustainPointerId) return;
-        this._sustainPointerId = null;
-        if (!this.sustainMomentary) return;
-        this.sustainMomentary = false;
-        emitSustain();
-      };
-      pedBtn.addEventListener("pointerup", (e) => {
-        e.stopPropagation();
-        releaseIfSustainPointer(e);
-      });
-      pedBtn.addEventListener("pointercancel", (e) => {
-        e.stopPropagation();
-        releaseIfSustainPointer(e);
-      });
-      this._releaseInlineSustainIfMatch = releaseIfSustainPointer;
       pedLock.addEventListener("pointerdown", (e) => e.stopPropagation());
       pedLock.addEventListener("click", (e) => {
         e.stopPropagation();
-        this.sustainLocked = !this.sustainLocked;
-        emitSustain();
+        this.controller.setPedal(Number(!this.controller.pedalLocked), "ui-lock");
       });
 
       lowerTrack.appendChild(pedalBay);
@@ -518,23 +489,6 @@ export class PianoKeyboardView {
     return Math.max(0.16, Math.min(0.98, 0.16 + Math.pow(relY, 0.96) * 0.82));
   }
 
-  _pressNote(midi, vel) {
-    const prev = this.midiHoldCounts.get(midi) || 0;
-    this.midiHoldCounts.set(midi, prev + 1);
-    this.midi.triggerNoteOn(midi, vel, "touch");
-  }
-
-  _releaseNote(midi) {
-    const prev = this.midiHoldCounts.get(midi) || 0;
-    const next = Math.max(0, prev - 1);
-    if (next === 0) {
-      this.midiHoldCounts.delete(midi);
-      this.midi.triggerNoteOff(midi, "touch");
-    } else {
-      this.midiHoldCounts.set(midi, next);
-    }
-  }
-
   _handlePointerDown(e) {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     const hits = this._extractKeysFromPoint(e.clientX, e.clientY);
@@ -545,7 +499,7 @@ export class PianoKeyboardView {
       if (pressedSet.has(hit.midi)) continue;
       pressedSet.add(hit.midi);
       const vel = this._calcVelocity(hit.el, e.clientY);
-      this._pressNote(hit.midi, vel);
+      this.controller.press(hit.midi, vel, `touch:${e.pointerId}`);
     }
     this.activePointers.set(e.pointerId, pressedSet);
   }
@@ -561,13 +515,13 @@ export class PianoKeyboardView {
     // 释放离开的音符，按压新滑入的音符，仍在指下的音符保持连贯不重击
     for (const oldMidi of activeSet) {
       if (!nextSet.has(oldMidi)) {
-        this._releaseNote(oldMidi);
+        this.controller.release(oldMidi, `touch:${e.pointerId}`);
       }
     }
     for (const hit of hits) {
       if (!activeSet.has(hit.midi)) {
         const vel = this._calcVelocity(hit.el, e.clientY);
-        this._pressNote(hit.midi, vel);
+        this.controller.press(hit.midi, vel, `touch:${e.pointerId}`);
       }
     }
     this.activePointers.set(e.pointerId, nextSet);
@@ -578,7 +532,7 @@ export class PianoKeyboardView {
     if (!activeSet) return;
     this.activePointers.delete(pointerId);
     for (const midi of activeSet) {
-      this._releaseNote(midi);
+      this.controller.release(midi, `touch:${pointerId}`);
     }
   }
 
@@ -586,19 +540,11 @@ export class PianoKeyboardView {
     window.addEventListener("pointermove", (e) => this._handlePointerMove(e), { passive: false });
     const end = (e) => {
       this._handlePointerEnd(e.pointerId);
-      this._releaseInlineSustainIfMatch?.(e);
+      this.controller.setPedal(0, `touch:${e.pointerId}`);
     };
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
-    window.addEventListener("blur", () => {
-      for (const pid of Array.from(this.activePointers.keys())) {
-        this._handlePointerEnd(pid);
-      }
-      if (this._sustainPointerId !== null) {
-        const prevId = this._sustainPointerId;
-        this._releaseInlineSustainIfMatch?.({ pointerId: prevId });
-      }
-    });
+
   }
 
   /* ---------------- 88 键极简全景导览条（Minimap Scrubber） ---------------- */
@@ -702,9 +648,12 @@ export class PianoKeyboardView {
   }
 
   _bindBridgeEvents() {
-    this.midi.on("noteon", ({ midi, velocity }) => {
+    this.controller.on("key:visual", ({ midi, velocity, pressed, active }) => {
       const el = this.keyEls.get(midi);
       if (!el) return;
+      el.dataset.active = active ? "1" : "0";
+      el.classList.toggle("is-active", active);
+      if (!pressed) return;
       const v = Math.max(0.16, Math.min(1, velocity));
       // 将力度（pp 0.16 .. ff 0.98）映射到琴键纵向光条位置（14% 顶部轻奏 -> 88% 外沿强奏）
       const norm = Math.max(0, Math.min(1, (v - 0.16) / 0.82));
@@ -717,20 +666,13 @@ export class PianoKeyboardView {
             ? "rgba(255, 205, 96, 0.95)"
             : "rgba(255, 250, 238, 0.88)";
 
-      el.dataset.active = "1";
-      el.classList.add("is-active");
       el.style.setProperty("--vel", v.toFixed(2));
       el.style.setProperty("--vel-y", `${yPct}%`);
       el.style.setProperty("--vel-bar-color", barColor);
       el.style.setProperty("--vel-glow", glowColor);
     });
 
-    this.midi.on("noteoff", ({ midi }) => {
-      const el = this.keyEls.get(midi);
-      if (!el) return;
-      el.dataset.active = "0";
-      el.classList.remove("is-active");
-    });
+    this.controller.on("pedal:change", ({ down, locked }) => this.syncExternalSustain(down, locked));
 
     this.midi.on("status", () => {
       this.refreshKeyboardHints();

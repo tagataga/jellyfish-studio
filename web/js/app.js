@@ -1,6 +1,7 @@
 /** Jellyfish Studio 演奏台入口 */
 
 import { PianoAudioEngine, midiToNoteName } from "./audio-engine.js";
+import { PianoController } from "./core/piano-controller.js";
 import { MidiBridge } from "./midi-bridge.js";
 import { PianoKeyboardView } from "./piano-keyboard.js";
 import { StageModule } from "./stage-module.js";
@@ -8,7 +9,11 @@ import { StageModule } from "./stage-module.js";
 const AUDIO_PROFILE_KEY = "jellyfish_audio_profile_v1";
 
 const audio = new PianoAudioEngine();
-const midi = new MidiBridge(audio);
+const controller = new PianoController(audio, (render) => requestAnimationFrame(render), () => {
+  midi.stopDemo();
+  stageMod?.stopReplay();
+});
+const midi = new MidiBridge(controller);
 let keyboardView = null;
 let stageMod = null;
 
@@ -96,7 +101,7 @@ function setupDockControls() {
   updateZoomUi(keyboardView.zoomRatio);
 
   profileSelect.addEventListener("change", () => {
-    audio.setProfile(profileSelect.value);
+    controller.setProfile(profileSelect.value);
     localStorage.setItem(AUDIO_PROFILE_KEY, profileSelect.value);
   });
 
@@ -120,16 +125,17 @@ function setupDockControls() {
   });
 
   volumeSlider.addEventListener("input", () => {
-    audio.setVolume(Number(volumeSlider.value));
+    controller.setVolume(Number(volumeSlider.value));
   });
 
   stopDemoBtn.addEventListener("click", () => midi.stopDemo());
 
-  midi.on("noteon", ({ midi: m, velocity }) => {
+  controller.on("key:visual", ({ midi: m, velocity, pressed }) => {
+    if (!pressed) return;
     noteReadout.textContent = `${midiToNoteName(m)} · 力度 ${Math.round(velocity * 127)}`;
   });
 
-  midi.on("pedal", ({ down }) => {
+  controller.on("pedal:change", ({ down }) => {
     pedalReadout.textContent = down ? "Ped. ●" : "Ped. ○";
     pedalReadout.classList.toggle("is-pedal-down", down);
   });
@@ -158,7 +164,7 @@ function setupStage() {
   stageMod = new StageModule({
     rootEl: document.getElementById("view-stage"),
     midiBridge: midi,
-    audioEngine: audio,
+    controller,
     keyboardView,
     notify: showToast,
   });
@@ -171,13 +177,13 @@ async function loadSamples() {
   if (Array.from(profileSelect.options).some((option) => option.value === savedProfile)) {
     profileSelect.value = savedProfile;
   }
-  audio.setProfile(profileSelect.value);
+  controller.setProfile(profileSelect.value);
 
   const response = await fetch("assets/samples/v1/manifest.json");
   if (!response.ok) throw new Error(`采样清单加载失败（HTTP ${response.status}）`);
-  await audio.loadLocalSamples(await response.json());
-  const { pp, mf, ff, total } = audio.getLoadedLayerSummary();
-  if (total > 0 && audio.profile === "steinway_grand") {
+  await controller.loadLocalSamples(await response.json());
+  const { pp, mf, ff, total } = controller.getLoadedLayerSummary();
+  if (total > 0 && controller.profile === "steinway_grand") {
     showToast(`🎹 施坦威采样就绪（pp ${pp} · mf ${mf} · ff ${ff}）`);
   }
 }
@@ -210,9 +216,6 @@ async function bootstrap() {
         });
         stageMod?.syncKeyboardModeUi(mode);
       },
-      onSustainChange: (payload) => {
-        stageMod?.syncSustainFromKeyboard(payload);
-      },
     }
   );
   document.querySelectorAll("[data-dock-kb-mode]").forEach((b) => {
@@ -230,13 +233,14 @@ async function bootstrap() {
   audio.addEventListener("audio:status", ({ detail }) => {
     window.dispatchEvent(new CustomEvent("audio:status", { detail }));
   });
-  const resumeAudio = () => audio.ensureRunning();
+  const resumeAudio = () => controller.ensureRunning();
   for (const type of ["pointerup", "touchend", "click", "keydown"]) {
     window.addEventListener(type, resumeAudio, true);
   }
   const panic = () => {
-    midi.stopDemo();
-    audio.allNotesOff();
+    controller.panic();
+    midi.pressedKeyCodes.clear();
+    keyboardView.activePointers.clear();
   };
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) panic();
@@ -250,7 +254,7 @@ async function bootstrap() {
   entry.addEventListener("keydown", (event) => event.stopPropagation());
   entry.addEventListener("keyup", (event) => event.stopPropagation());
   document.getElementById("audio-enter").addEventListener("click", () => {
-    audio.enterPerformance();
+    controller.enterPerformance();
     entry.close();
   });
   entry.showModal();

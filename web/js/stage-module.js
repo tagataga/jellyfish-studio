@@ -154,18 +154,15 @@ export const ICON_ZOOM_1TO1 = `
 `;
 
 export class StageModule {
-  constructor({ rootEl, midiBridge, audioEngine, keyboardView, notify }) {
+  constructor({ rootEl, midiBridge, controller, keyboardView, notify }) {
     this.root = rootEl;
     this.midi = midiBridge;
-    this.audio = audioEngine;
+    this.controller = controller;
     this.keyboard = keyboardView;
     this.notify = notify;
     this.localSessionScores = [];
     this.heldMidis = new Set();
     this.sustainedMidis = new Set();
-    this.sustainLocked = false;
-    this.sustainMomentary = false;
-    this._sustainPointerId = null;
     this.showStaff = true;
     this.scoreMode = false;
     // 手机竖屏窄屏默认单页 1P 保证清晰可读，横屏/平板默认双页并排 2P
@@ -238,19 +235,6 @@ export class StageModule {
     if (sustainWrap) sustainWrap.hidden = mode === "dual88";
     if (this.scoreMode && this.pdfDoc) {
       window.setTimeout(() => this._renderPdfPages(), 100);
-    }
-  }
-
-  syncSustainFromKeyboard({ down, locked }) {
-    this.sustainLocked = Boolean(locked);
-    this.midi.triggerPedal(Boolean(down), "touch");
-    const btn = this.root.querySelector("#stage-sustain-btn");
-    const lockBtn = this.root.querySelector("#stage-sustain-lock");
-    btn?.classList.toggle("is-down", Boolean(down));
-    lockBtn?.classList.toggle("is-active", this.sustainLocked);
-    if (!down) {
-      this.sustainedMidis.clear();
-      this._refreshHarmonyDisplay();
     }
   }
 
@@ -503,7 +487,7 @@ export class StageModule {
       jukeList.querySelectorAll("[data-demo-key]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const k = btn.dataset.demoKey;
-          this.audio.unlock();
+          this.controller.unlock();
           if (this.midi.demoPlayingKey === k) {
             this.midi.stopDemo();
           } else {
@@ -529,7 +513,7 @@ export class StageModule {
       midiFileInput.value = "";
       if (!f) return;
       try {
-        this.audio.unlock();
+        this.controller.unlock();
         const buf = await f.arrayBuffer();
         const parsed = parseMidiArrayBuffer(buf);
         jukeDlg.close();
@@ -753,7 +737,7 @@ export class StageModule {
       const btn = this.root.querySelector("#stage-export-pdf");
       btn.disabled = true;
       try {
-        const fn = await exportScorePdfFile(this.phraseHistory, { tuningA4: this.audio.tuningA4 });
+        const fn = await exportScorePdfFile(this.phraseHistory, { tuningA4: this.controller.tuningA4 });
         this.notify?.(`已导出高清乐谱 PDF：${fn}`);
       } catch (err) {
         this.notify?.(`PDF 导出失败：${err.message}`, "error");
@@ -766,8 +750,8 @@ export class StageModule {
     // 440 / 442 Hz
     const tuningBtn = this.root.querySelector("#stage-tuning-btn");
     tuningBtn.addEventListener("click", () => {
-      const next = this.audio.tuningA4 === 440 ? 442 : 440;
-      this.audio.setTuning(next);
+      const next = this.controller.tuningA4 === 440 ? 442 : 440;
+      this.controller.setTuning(next);
       tuningBtn.textContent = `${next} Hz`;
       tuningBtn.classList.toggle("is-active", next === 442);
       this.notify?.(`A4 = ${next} Hz`);
@@ -784,7 +768,7 @@ export class StageModule {
     spaceBtn.addEventListener("click", () => {
       spaceIdx = (spaceIdx + 1) % spaces.length;
       const sp = spaces[spaceIdx];
-      this.audio.setSpace(sp.id);
+      this.controller.setSpace(sp.id);
       spaceBtn.textContent = sp.label;
       spaceBtn.classList.toggle("is-active", sp.id !== "dry");
     });
@@ -856,35 +840,12 @@ export class StageModule {
     const sustainLock = this.root.querySelector("#stage-sustain-lock");
     sustainBtn.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
     sustainBtn.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
-    const syncSustain = () => {
-      const active = this.sustainLocked || this.sustainMomentary;
-      this.midi.triggerPedal(active, "touch");
-      this.keyboard.syncExternalSustain(active, this.sustainLocked);
-      sustainBtn.classList.toggle("is-down", active);
-      sustainLock.classList.toggle("is-active", this.sustainLocked);
-      if (!active) {
-        this.sustainedMidis.clear();
-        this._refreshHarmonyDisplay();
-      }
-    };
     sustainBtn.addEventListener("pointerdown", (e) => {
       e.preventDefault();
-      this._sustainPointerId = e.pointerId;
-      this.sustainMomentary = true;
-      syncSustain();
+      this.controller.setPedal(1, `touch:${e.pointerId}`);
     });
-    const endMomentaryIfMatch = (e) => {
-      if (this._sustainPointerId === null || e.pointerId !== this._sustainPointerId) return;
-      this._sustainPointerId = null;
-      if (!this.sustainMomentary) return;
-      this.sustainMomentary = false;
-      syncSustain();
-    };
-    window.addEventListener("pointerup", endMomentaryIfMatch);
-    window.addEventListener("pointercancel", endMomentaryIfMatch);
     sustainLock.addEventListener("click", () => {
-      this.sustainLocked = !this.sustainLocked;
-      syncSustain();
+      this.controller.setPedal(Number(!this.controller.pedalLocked), "ui-lock");
     });
 
     // 音区快捷锚点
@@ -1064,9 +1025,8 @@ export class StageModule {
     return { letter: spec.letter, octave, accidental: spec.acc, clef, midi };
   }
 
-  _recordPlayedNoteOn(midi, velocity) {
+  _recordPlayedNoteOn(midi, velocity, now) {
     if (this._isReplaying) return;
-    const now = performance.now();
     this.rawMidiLog.push({ t: now, type: "noteon", midi, velocity });
     if (this.rawMidiLog.length > 4000) this.rawMidiLog.shift();
 
@@ -1083,14 +1043,14 @@ export class StageModule {
     this._syncCaptureBar();
   }
 
-  _recordPlayedNoteOff(midi) {
+  _recordPlayedNoteOff(midi, time) {
     if (this._isReplaying || this.rawMidiLog.length === 0) return;
-    this.rawMidiLog.push({ t: performance.now(), type: "noteoff", midi });
+    this.rawMidiLog.push({ t: time, type: "noteoff", midi });
   }
 
-  _recordPedal(down) {
+  _recordPedal(down, time) {
     if (this._isReplaying || this.rawMidiLog.length === 0) return;
-    this.rawMidiLog.push({ t: performance.now(), type: "pedal", down: Boolean(down) });
+    this.rawMidiLog.push({ t: time, type: "pedal", down: Boolean(down) });
   }
 
   _syncCaptureBar() {
@@ -1111,22 +1071,19 @@ export class StageModule {
   }
 
   _clearCapture() {
-    this._stopReplay();
+    this.stopReplay();
     this.rawMidiLog = [];
     this.phraseHistory = [];
     this._syncCaptureBar();
     this._renderHistoryStaff();
   }
 
-  _stopReplay() {
+  stopReplay() {
     for (const id of this._replayTimers) window.clearTimeout(id);
     this._replayTimers = [];
     if (this._isReplaying) {
       this._isReplaying = false;
-      this.audio.setSustain(false);
-      for (let m = 21; m <= 108; m++) {
-        if (this.heldMidis.has(m)) this.midi.triggerNoteOff(m, "replay");
-      }
+      this.controller.releaseSource("replay");
       const btn = this.root.querySelector("#stage-replay-btn");
       if (btn) {
         btn.textContent = "▶";
@@ -1138,7 +1095,7 @@ export class StageModule {
 
   _toggleReplay() {
     if (this._isReplaying) {
-      this._stopReplay();
+      this.stopReplay();
       return;
     }
     if (this.rawMidiLog.length === 0) return;
@@ -1157,53 +1114,42 @@ export class StageModule {
       const tid = window.setTimeout(() => {
         if (!this._isReplaying) return;
         if (ev.type === "noteon") {
-          this.midi.triggerNoteOn(ev.midi, ev.velocity ?? 0.72, "replay");
+          this.controller.press(ev.midi, ev.velocity ?? 0.72, "replay");
         } else if (ev.type === "noteoff") {
-          this.midi.triggerNoteOff(ev.midi, "replay");
+          this.controller.release(ev.midi, "replay");
         } else if (ev.type === "pedal") {
-          this.audio.setSustain(ev.down);
+          this.controller.setPedal(Number(ev.down), "replay");
         }
       }, delay);
       this._replayTimers.push(tid);
     }
 
-    const endTid = window.setTimeout(() => this._stopReplay(), maxDelay + 700);
+    const endTid = window.setTimeout(() => this.stopReplay(), maxDelay + 700);
     this._replayTimers.push(endTid);
   }
 
   _bindMidi() {
-    this.midi.on("noteon", ({ midi, velocity, source }) => {
-      this.heldMidis.add(midi);
-      if (this.sustainLocked || this.sustainMomentary || this.audio.sustainDown) {
-        this.sustainedMidis.add(midi);
-      }
-      if (source !== "demo") {
-        this._recordPlayedNoteOn(midi, velocity);
-      }
-      this._pulseJellyfish(midi, velocity);
-      this._flashDynamicLayer(this.audio.lastDynamicLayer || (velocity < 0.44 ? "pp" : velocity > 0.78 ? "ff" : "mf"));
-      this._refreshHarmonyDisplay();
-    });
+    this.controller.on("key:visual", ({ midi, velocity, record, pressed, active, pedalDown, layer, time }) => {
+      if (active) this.heldMidis.add(midi);
+      else this.heldMidis.delete(midi);
+      if (pedalDown) this.sustainedMidis.add(midi);
+      else this.sustainedMidis.delete(midi);
 
-    this.midi.on("noteoff", ({ midi, source }) => {
-      this.heldMidis.delete(midi);
-      if (!this.audio.sustainDown) {
-        this.sustainedMidis.delete(midi);
-      }
-      if (source !== "demo") {
-        this._recordPlayedNoteOff(midi);
+      if (pressed) {
+        if (record) this._recordPlayedNoteOn(midi, velocity, time);
+        this._pulseJellyfish(midi, velocity);
+        this._flashDynamicLayer(layer);
+      } else if (record) {
+        this._recordPlayedNoteOff(midi, time);
       }
       this._refreshHarmonyDisplay();
     });
 
-    this.midi.on("pedal", ({ down, source }) => {
-      if (source !== "demo") {
-        this._recordPedal(down);
-      }
-      const btn = this.root.querySelector("#stage-sustain-btn");
-      btn?.classList.toggle("is-down", down || this.sustainLocked);
-      this.keyboard.syncExternalSustain(down || this.sustainLocked, this.sustainLocked);
-      if (!down && !this.sustainLocked) {
+    this.controller.on("pedal:change", ({ down, locked, record, liveDown, time }) => {
+      if (record) this._recordPedal(liveDown, time);
+      this.root.querySelector("#stage-sustain-btn").classList.toggle("is-down", down);
+      this.root.querySelector("#stage-sustain-lock").classList.toggle("is-active", locked);
+      if (!down) {
         this.sustainedMidis.clear();
         this._refreshHarmonyDisplay();
       }

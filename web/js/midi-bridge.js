@@ -47,8 +47,8 @@ export const KEYBOARD_BINDINGS = [
 ];
 
 export class MidiBridge {
-  constructor(audioEngine) {
-    this.audio = audioEngine;
+  constructor(controller) {
+    this.controller = controller;
     this.midiAccess = null;
     this.connectedDevices = [];
     this.octaveOffset = 0; // -2 .. +2
@@ -56,9 +56,6 @@ export class MidiBridge {
 
     this.pressedKeyCodes = new Map(); // code -> midi
     this.listeners = {
-      noteon: new Set(),
-      noteoff: new Set(),
-      pedal: new Set(),
       status: new Set(),
       demoState: new Set(),
     };
@@ -66,7 +63,6 @@ export class MidiBridge {
     // 虚拟示范与 MIDI 前瞻调度器状态
     this.demoTimers = [];
     this.demoPlayingKey = null;
-    this.demoActiveMidis = new Set();
     this._demoCache = new Map(); // demoKey -> parsedMidi
     this._schedulerInterval = null;
     this._schedulerGen = 0;
@@ -111,7 +107,7 @@ export class MidiBridge {
     for (const input of this.midiAccess.inputs.values()) {
       if (input.state === "connected") {
         names.push(input.name || "USB MIDI 键盘");
-        input.onmidimessage = (ev) => this._handleMidiMessage(ev, input.name || "MIDI");
+        input.onmidimessage = (ev) => this._handleMidiMessage(ev, `midi:${input.id}`);
       }
     }
     this.connectedDevices = names;
@@ -130,37 +126,17 @@ export class MidiBridge {
     });
   }
 
-  _handleMidiMessage(event, deviceName) {
+  _handleMidiMessage(event, source) {
     const [status, data1, data2 = 0] = event.data;
     const command = status & 0xf0;
 
     if (command === 0x90 && data2 > 0) {
-      this.triggerNoteOn(data1, data2 / 127, "midi", deviceName);
+      this.controller.press(data1, data2 / 127, source);
     } else if (command === 0x80 || (command === 0x90 && data2 === 0)) {
-      this.triggerNoteOff(data1, "midi");
+      this.controller.release(data1, source);
     } else if (command === 0xb0 && data1 === 64) {
-      const down = data2 >= 64;
-      this.audio.setSustain(down);
-      this._emit("pedal", { down, value: data2, source: "midi" });
+      this.controller.setPedal(data2 / 127, source);
     }
-  }
-
-  triggerNoteOn(midi, velocity = 0.76, source = "virtual", meta = "") {
-    if (midi < 21 || midi > 108) return;
-    this.audio.noteOn(midi, velocity);
-    this._emit("noteon", { midi, velocity, source, meta, time: performance.now() });
-  }
-
-  triggerNoteOff(midi, source = "virtual") {
-    if (midi < 21 || midi > 108) return;
-    this.audio.noteOff(midi);
-    this._emit("noteoff", { midi, source, time: performance.now() });
-  }
-
-  triggerPedal(down, source = "touch") {
-    const next = Boolean(down);
-    this.audio.setSustain(next);
-    this._emit("pedal", { down: next, value: next ? 127 : 0, source, time: performance.now() });
   }
 
   setOctaveOffset(offset) {
@@ -208,8 +184,7 @@ export class MidiBridge {
       if (e.code === "Space") {
         if (!e.repeat) {
           e.preventDefault();
-          this.audio.setSustain(true);
-          this._emit("pedal", { down: true, value: 127, source: "keyboard" });
+          this.controller.setPedal(1, "kbd:Space");
         }
         return;
       }
@@ -223,29 +198,22 @@ export class MidiBridge {
       this.pressedKeyCodes.set(e.code, midi);
       // 模拟微弱人力度浮动，让电脑键盘听感更自然
       const humanVel = 0.72 + (Math.random() - 0.5) * 0.14;
-      this.triggerNoteOn(midi, humanVel, "keyboard");
+      this.controller.press(midi, humanVel, `kbd:${e.code}`);
     });
 
     window.addEventListener("keyup", (e) => {
       if (e.code === "Space") {
-        this.audio.setSustain(false);
-        this._emit("pedal", { down: false, value: 0, source: "keyboard" });
+        this.controller.setPedal(0, "kbd:Space");
         return;
       }
       const midi = this.pressedKeyCodes.get(e.code);
       if (midi !== undefined) {
         this.pressedKeyCodes.delete(e.code);
-        this.triggerNoteOff(midi, "keyboard");
+        this.controller.release(midi, `kbd:${e.code}`);
       }
     });
 
-    window.addEventListener("blur", () => {
-      for (const midi of this.pressedKeyCodes.values()) {
-        this.triggerNoteOff(midi, "keyboard");
-      }
-      this.pressedKeyCodes.clear();
-      this.audio.setSustain(false);
-    });
+
   }
 
   /**
@@ -295,7 +263,6 @@ export class MidiBridge {
       this.stopDemo();
       return;
     }
-    this.demoActiveMidis = new Set();
     const startWall = performance.now() + 60;
     let cursor = 0;
 
@@ -310,13 +277,11 @@ export class MidiBridge {
         const tid = window.setTimeout(() => {
           if (gen !== this._schedulerGen || this.demoPlayingKey !== key) return;
           if (ev.type === "noteon") {
-            this.demoActiveMidis.add(ev.midi);
-            this.triggerNoteOn(ev.midi, Math.max(0.16, Math.min(0.98, ev.velocity ?? 0.68)), "demo");
+            this.controller.press(ev.midi, Math.max(0.16, Math.min(0.98, ev.velocity ?? 0.68)), "demo");
           } else if (ev.type === "noteoff") {
-            this.demoActiveMidis.delete(ev.midi);
-            this.triggerNoteOff(ev.midi, "demo");
+            this.controller.release(ev.midi, "demo");
           } else if (ev.type === "pedal") {
-            this.triggerPedal(Boolean(ev.down), "demo");
+            this.controller.setPedal(Number(ev.down), "demo");
           }
         }, waitMs);
         this.demoTimers.push(tid);
@@ -353,14 +318,8 @@ export class MidiBridge {
       clearTimeout(id);
     }
     this.demoTimers = [];
-    if (this.demoActiveMidis) {
-      for (const m of this.demoActiveMidis) {
-        this.triggerNoteOff(m, "demo");
-      }
-      this.demoActiveMidis.clear();
-    }
+    this.controller.releaseSource("demo");
     if (this.demoPlayingKey) {
-      this.triggerPedal(false, "demo");
       this.demoPlayingKey = null;
       this._emit("demoState", { playing: false, key: null, name: "" });
     }

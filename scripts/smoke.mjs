@@ -294,6 +294,55 @@ try {
     }
   });
 
+  const nextPaint = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
+  async function playHeldDemoNote() {
+    await click("#stage-jukebox-btn");
+    await click('[data-demo-key="bach_bwv846"]');
+    await active(60, "1");
+  }
+
+  await check("T6.sharedKey", async () => {
+    // One C4 with CC64 down for five seconds, through the regular repertoire player.
+    const fixture = Buffer.from(
+      "4d546864000000060000000100604d54726b00000011" +
+      "00b0407f00903c648740803c0000ff2f00", "hex"
+    );
+    await page.route("**/assets/demos/bach_bwv846.mid", (route) =>
+      route.fulfill({ contentType: "audio/midi", body: fixture }));
+    await key(60).scrollIntoViewIfNeeded();
+    for (const demoFirst of [true, false]) {
+      await playHeldDemoNote();
+      await pointer(key(60), "pointerdown");
+      if (demoFirst) await click("#dock-stop-demo");
+      else await pointer(key(60), "pointerup");
+      await nextPaint();
+      assert.equal(await key(60).getAttribute("data-active"), "1", "remaining owner keeps C4 lit");
+      if (demoFirst) await pointer(key(60), "pointerup");
+      else await click("#dock-stop-demo");
+      await active(60, "0");
+    }
+  });
+
+  await check("T6.pedalLock", async () => {
+    const lock = "#stage-sustain-lock";
+    const assertLocked = async () => {
+      await nextPaint();
+      assert(await page.locator(lock).evaluate((el) => el.classList.contains("is-active")));
+      assert(await page.locator("#dock-pedal-readout").evaluate((el) => el.classList.contains("is-pedal-down")));
+    };
+    await click(lock);
+    await playHeldDemoNote();
+    await click("#dock-stop-demo");
+    await assertLocked();
+    await page.keyboard.down("Space");
+    await page.keyboard.up("Space");
+    await assertLocked();
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await assertLocked();
+    await click(lock);
+    await page.locator("#dock-pedal-readout.is-pedal-down").waitFor({ state: "detached" });
+  });
+
   async function checkLayout(viewport, screenshot) {
     await page.setViewportSize(viewport);
     await key(60).scrollIntoViewIfNeeded();
