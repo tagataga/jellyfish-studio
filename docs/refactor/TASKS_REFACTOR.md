@@ -29,7 +29,7 @@
 | T4 声部与踏板 | 已验收 | 229c64f | Codex | 听感项并入 M2 |
 | T5 加载与 iOS | 已验收（真机并入 M2） | 2a004dd | Codex | 真机项并入 M2 |
 | T6 PianoController | 已验收 | fc2a16f | Codex | |
-| T7 几何与触控视图 | 待审查 | d63d933 | Codex | 里程碑 M2（合测 T4–T7）；建议拆两次会话 |
+| T7 几何与触控视图 | 待人工 | d63d933 | Codex | 里程碑 M2（合测 T4–T7）；建议拆两次会话 |
 | T8 输入与 Transport | 未开始 | | | |
 | T9 和弦与乐谱台 | 未开始 | | | |
 | T10 装配与偏好 | 未开始 | | | |
@@ -201,3 +201,8 @@
 - [T4] 旧键盘力度条和乐谱台的力度分档回退仍使用 0.44 / 0.78。T7 替换键盘视图时，将两处接入音频引擎导出的 `VELOCITY_TIERS`。
 - [T4 审查第1轮·一般] docs/refactor/TASKS_REFACTOR.md:103：T4 自动验收要求 Chromium 与 Firefox smoke 均通过。审查包只记录了 Chromium 通过，执行方的 Firefox 试跑在启动阶段超时。（由 handoff 对同一提交补跑 `smoke --browser firefox`，并将结果纳入审查包。）
 - [T6 审查第1轮·一般] web/js/stage-module.js：录音日志现在随视觉事件延迟到 rAF 更新。清空录音时，已经收到但尚未派发的音符仍会在下一帧写回刚清空的日志。（按输入顺序同步更新录音数据，把录音控件和乐谱的绘制留在帧回调中。）
+- [T7 审查第1轮·一般] web/js/ui/keyboard-view.js：改前 piano-keyboard.js 在 .dual-ped-btn 上单独绑定了 touchstart/touchmove 的 preventDefault()（stage-module.js 的悬浮踏板仍保留），迁移到 keyboard-view.js 后仅依赖壳层 blockIosGestures，而其在 gestureLockEnabled 为 false 时直接早退；若 CSS 未对 .dual-ped-btn 强制拦截触控滚动，在移动端（尤其 iOS Safari）关闭手势锁后纵向拖拽双排踏板可能触发页面滚动或回弹并引发 pointercancel。（在 keyboard-view.js 的 blockIosGestures 中，于 gestureLockEnabled 早退前对 this._inlineSustainBtn?.contains(e.target) 的 touchstart/touchmove 执行 e.preventDefault()。）
+- [T7 审查第1轮·一般] web/js/ui/keyboard-view.js：key:visual 回调仅按单次事件的 source 从 this.visualSources 中删除记录，未在 active === false 时直接清空该 midi 的来源集合；若控制器在 panic 等批量清零场景下未逐个 source 派发释放事件，visualSources 会残留旧来源，导致后续切换 zoom/dual88 时 _decorateKey 误将键标为 data-active="1" 或后续按键的 data-src 误判为 mix。（在 keyboard-view.js 的 key:visual 回调中，当 !active 时直接执行 this.visualSources.delete(midi)。）
+- [T7 审查第1轮·一般] web/js/core/keyboard-geometry.js：步骤操作 1 要求在 keyboard-geometry.js 导出迟滞参数与 45ms 邻键冷却常量，当前两者仅内联定义在 pairLimit 与 hitTest 内，未作为命名常量导出。（将白-白/黑-白缝迟滞阈值、像素下限与 45ms 冷却时间提取并 export 为只读常量。）
+- [T7 审查第1轮·建议] web/js/ui/keyboard-view.js：_refreshGeometry() 在每次 scroller 的 scroll 事件中都会执行两次 querySelectorAll 并为全部 88 个键重复写入静态字符串 var(--black-h) / var(--key-h)，可减少不必要的滚动期 DOM 遍历与样式写入。（将 key.style.height 的 var(--key-h) / var(--black-h) 赋值移至 _buildKeyRangeTrack 建键时一次性完成。）
+- [T7 审查第1轮·建议] scripts/perf.mjs：scripts/perf.mjs 仅对壳层 pointerdown 与 pointermove 监听打 performance.mark，未覆盖同属红线 6 热路径的 pointerup。（在 scripts/perf.mjs 的监听包装条件中补充 pointerup，并将其纳入强制回流区间检查。）
