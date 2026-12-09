@@ -1,0 +1,93 @@
+export { midiToNoteName, PEDAL_ZONES, VELOCITY_TIERS } from "./audio-engine.js";
+
+export const BLACK_W = 0.60;
+export const BLACK_H = 0.63;
+export const BLACK_KEY_OFFSETS = Object.freeze({ 1: -0.075, 3: 0.075, 6: -0.095, 8: 0, 10: 0.095 });
+
+const WHITE_PC = new Set([0, 2, 4, 5, 7, 9, 11]);
+
+export function velocityAtNormY(y) {
+  const c = Math.min(1, Math.max(0.02, y));
+  return 0.16 + 0.82 * Math.pow(c, 0.96);
+}
+
+export function normYAtVelocity(vel) {
+  const nv = Math.min(1, Math.max(Math.pow(0.02, 0.96), (vel - 0.16) / 0.82));
+  return Math.pow(nv, 1 / 0.96);
+}
+
+const pairLimit = (black, width, held) => black
+  ? Math.max(width * (held ? 0.22 : 0.14), held ? 6 : 3)
+  : Math.max(width * (held ? 0.23 : 0.15), held ? 7 : 4);
+
+export class KeyboardGeometry {
+  tracks = [];
+
+  // The supplied rect is already viewport-relative, including any scroll.
+  updateViewport({ mode, trackRects }) {
+    this.tracks = trackRects.map(({ left, top, width, height, range: [startMidi, endMidi] }) => {
+      const whites = [];
+      for (let m = startMidi; m <= endMidi; m++) {
+        if (WHITE_PC.has(m % 12)) whites.push(m);
+      }
+      const pad = mode === 'dual88' && startMidi === 21 ? 6 : 0;
+      const whiteWidth = width / (mode === 'dual88' ? 29 : whites.length);
+      const blackBySeam = new Map();
+      for (let i = 1; i < whites.length; i++) {
+        if (whites[i] - whites[i - 1] !== 2) continue;
+        const midi = whites[i] - 1;
+        const seam = pad + i;
+        const center = left + (seam + BLACK_KEY_OFFSETS[midi % 12]) * whiteWidth;
+        const half = BLACK_W * whiteWidth / 2;
+        blackBySeam.set(seam, { midi, left: center - half, right: center + half });
+      }
+      return { left, top, width, height, whites, pad, whiteWidth, blackBySeam };
+    });
+  }
+
+  // A Map carries per-pointer onset timestamps; a Set carries membership only.
+  hitTest(x, y, prevSet, now) {
+    for (const { left, top, width, height, whites, pad, whiteWidth, blackBySeam } of this.tracks) {
+      if (!(x >= left && x < left + width && y >= top && y < top + height)) continue;
+      const col = Math.floor((x - left) / whiteWidth);
+      const i = col - pad;
+      if (i < 0 || i >= whites.length) continue;
+      const normY = (y - top) / height;
+      const vel = velocityAtNormY(normY);
+      const leftBlack = normY < BLACK_H ? blackBySeam.get(col) : undefined;
+      const rightBlack = normY < BLACK_H ? blackBySeam.get(col + 1) : undefined;
+      const xInBlack = (key) => key && x >= key.left && x < key.right;
+      const blackOnLeft = xInBlack(leftBlack);
+      const black = blackOnLeft ? leftBlack : xInBlack(rightBlack) ? rightBlack : undefined;
+      const primary = black?.midi ?? whites[i];
+      const hits = [{ midi: primary, vel, normY }];
+      let neighbor;
+      let best = Infinity;
+      const consider = (midi, edge, blackPair) => {
+        if (midi === undefined) return;
+        const distance = Math.abs(x - edge);
+        const held = prevSet?.has(primary) && prevSet.has(midi);
+        if (distance >= best || distance > pairLimit(blackPair, whiteWidth, held)) return;
+        if (prevSet instanceof Map && !prevSet.has(midi) && Number.isFinite(now)) {
+          for (const onset of prevSet.values()) {
+            if (Number.isFinite(onset) && now >= onset && now - onset < 45) return;
+          }
+        }
+        best = distance;
+        neighbor = midi;
+      };
+      if (black) {
+        const j = blackOnLeft ? i - 1 : i;
+        consider(whites[j], black.left, true);
+        consider(whites[j + 1], black.right, true);
+      } else {
+        consider(leftBlack?.midi ?? whites[i - 1], leftBlack?.right ?? left + col * whiteWidth, Boolean(leftBlack));
+        consider(rightBlack?.midi ?? whites[i + 1], rightBlack?.left ?? left + (col + 1) * whiteWidth, Boolean(rightBlack));
+      }
+      if (neighbor !== undefined) hits.push({ midi: neighbor, vel, normY });
+      return hits;
+    }
+    return [];
+  }
+}
+

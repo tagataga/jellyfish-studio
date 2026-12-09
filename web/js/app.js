@@ -214,6 +214,7 @@ async function bootstrap() {
         document.querySelectorAll("[data-dock-kb-mode]").forEach((b) => {
           b.classList.toggle("is-active", b.dataset.dockKbMode === mode);
         });
+        stageMod?.releasePedalPointers();
         stageMod?.syncKeyboardModeUi(mode);
       },
     }
@@ -238,9 +239,10 @@ async function bootstrap() {
     window.addEventListener(type, resumeAudio, true);
   }
   const panic = () => {
+    keyboardView.releaseAllPointers();
+    stageMod?.releasePedalPointers();
     controller.panic();
     midi.pressedKeyCodes.clear();
-    keyboardView.activePointers.clear();
   };
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) panic();

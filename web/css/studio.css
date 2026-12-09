@@ -2300,13 +2300,13 @@ body.view-is-stage.is-pure-stage .workspace-main {
 }
 
 /* 琴键力度位置真实漆面高光带：像灯光自然洒在抛光象牙/乌木键面上的柔和横向反光 */
-.piano-key::after {
+.piano-key__cap::after {
   content: "";
   position: absolute;
   left: 0;
   right: 0;
-  top: var(--vel-y, 55%);
-  height: calc(10px + var(--vel, 0.6) * 8px);
+  top: calc(14% + var(--hit-y, 0.55) * 74%);
+  height: calc(10px + var(--hit-vel, 0.6) * 8px);
   transform: translateY(-50%);
   background: linear-gradient(
     180deg,
@@ -2324,10 +2324,10 @@ body.view-is-stage.is-pure-stage .workspace-main {
   transition: opacity 110ms var(--ease);
 }
 
-.piano-key--black::after {
+.piano-key--black .piano-key__cap::after {
   left: 2px;
   right: 2px;
-  height: calc(8px + var(--vel, 0.6) * 6px);
+  height: calc(8px + var(--hit-vel, 0.6) * 6px);
   background: linear-gradient(
     180deg,
     transparent 0%,
@@ -2338,8 +2338,8 @@ body.view-is-stage.is-pure-stage .workspace-main {
   );
 }
 
-.piano-key.is-active::after {
-  opacity: calc(0.55 + var(--vel, 0.6) * 0.42);
+.piano-key[data-active="1"] .piano-key__cap::after {
+  opacity: calc(0.55 + var(--hit-vel, 0.6) * 0.42);
 }
 
 .piano-key--white {
@@ -2372,37 +2372,49 @@ body.view-is-stage.is-pure-stage .workspace-main {
   z-index: 3;
 }
 
-.piano-key__note {
-  font-size: clamp(10px, calc(var(--white-key-w, 36px) * 0.24), 13px);
-  line-height: 1;
-  font-weight: 600;
-  opacity: 0.78;
-  pointer-events: none;
-}
-
-.piano-key__hint {
+.piano-key__cap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 3px;
+  padding-bottom: 8px;
   font-size: 10px;
   line-height: 1;
-  color: #8c6220;
   font-weight: 700;
+  color: #8c6220;
   pointer-events: none;
+  transition: transform 75ms var(--ease);
 }
 
-.piano-key--black .piano-key__hint {
+.piano-key__cap[data-note]::before {
+  content: attr(data-note);
+  order: 1;
+  font-size: clamp(10px, calc(var(--white-key-w, 36px) * 0.24), 13px);
+  font-weight: 600;
+  color: #5a554c;
+  opacity: 0.78;
+}
+
+.piano-key--black .piano-key__cap {
   color: #e6be78;
 }
 
-.piano-key--white.is-active {
+.piano-key[data-active="1"] .piano-key__cap {
+  transform: translateY(2px);
+}
+
+.piano-key--white[data-active="1"] {
   background: linear-gradient(180deg, #e7c687 0%, #d9ae66 100%);
   color: #16110a;
-  transform: translateY(2px);
   box-shadow: inset 0 6px 14px rgba(0, 0, 0, 0.22), 0 0 18px rgba(217, 174, 102, 0.45);
 }
 
-.piano-key--black.is-active {
+.piano-key--black[data-active="1"] {
   background: linear-gradient(180deg, #7bcfff 0%, #418bc4 100%);
   color: #07121c;
-  transform: translateY(2px);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5), 0 0 16px rgba(123, 207, 255, 0.55);
 }
 

@@ -216,6 +216,54 @@ try {
     };
     assert((await readVelocity(0.9)) > (await readVelocity(0.3)), "键尾力度应大于键顶力度");
   });
+  await check("T7.modeSwitchAndGeometry", async () => {
+    const variables = ["--white-key-w", "--key-h", "--black-h", "--zone-mf-y", "--zone-ff-y"];
+    for (const [from, to] of [["dual88", "zoom"], ["zoom", "dual88"]]) {
+      await click(`[data-dock-kb-mode="${from}"]`);
+      await key(60).scrollIntoViewIfNeeded();
+      await page.waitForFunction((vars) => Array.from(document.querySelectorAll(".piano-track"))
+        .every((track) => vars.every((name) => track.style.getPropertyValue(name).trim())), variables);
+      await pointer(key(60), "pointerdown");
+      await active(60, "1");
+      await click(`[data-dock-kb-mode="${to}"]`);
+      await page.waitForFunction(() => !document.querySelector('.piano-key[data-active="1"]'));
+      assert.equal(await page.locator('.piano-key > .piano-key__cap').count(), 88);
+      assert.equal(await page.locator('.piano-key[tabindex="-1"]').count(), 88);
+    }
+  });
+
+
+  await check("T7.pointerReuseAndPedalOwners", async () => {
+    await click('[data-dock-kb-mode="dual88"]');
+    await pointer(key(60), "pointerdown");
+    await active(60, "1");
+    await pointer(key(64), "pointerdown");
+    await active(60, "0");
+    await active(64, "1");
+    await pointer(key(64), "pointercancel");
+    await active(64, "0");
+
+    const pedal = page.locator(".dual-ped-btn");
+    const box = await pedal.boundingBox();
+    const emit = (type, id, height) => pedal.dispatchEvent(type, {
+      pointerId: id, pointerType: "touch", bubbles: true, cancelable: true,
+      clientX: box.x + box.width * 0.5, clientY: box.y + box.height * height,
+    });
+    const atDepth = (depth) => page.waitForFunction((expected) =>
+      Math.abs(Number(document.querySelector(".dual-ped-btn").style.getPropertyValue("--pedal-depth")) - expected) < 0.02,
+    depth);
+    await emit("pointerdown", 12, 0.75);
+    await emit("pointermove", 12, 0.25);
+    await atDepth(0.5);
+    await emit("pointerdown", 13, 0.75);
+    await atDepth(1);
+    await emit("pointercancel", 13, 0.75);
+    await atDepth(0.5);
+    await emit("pointerup", 12, 0.25);
+    await atDepth(0);
+  });
+
+
   await check("S2.inline", () => checkPedal(".dual-ped-btn", ".dual-ped-lock"));
   await check("S2.floating", async () => {
     await click('[data-dock-kb-mode="zoom"]');

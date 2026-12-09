@@ -840,10 +840,26 @@ export class StageModule {
     const sustainLock = this.root.querySelector("#stage-sustain-lock");
     sustainBtn.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
     sustainBtn.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
+    this.pedalPointers = new Set();
     sustainBtn.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
       e.preventDefault();
-      this.controller.setPedal(1, `touch:${e.pointerId}`);
+      const source = `touch:${e.pointerId}`;
+      if (this.pedalPointers.has(e.pointerId)) this.controller.setPedal(0, source);
+      this.pedalPointers.add(e.pointerId);
+      try {
+        sustainBtn.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic pointer events have no native pointer to capture.
+      }
+      this.controller.setPedal(1, source);
     });
+    const endPedal = (e) => {
+      if (this.pedalPointers.delete(e.pointerId)) this.controller.setPedal(0, `touch:${e.pointerId}`);
+    };
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      sustainBtn.addEventListener(type, endPedal);
+    }
     sustainLock.addEventListener("click", () => {
       this.controller.setPedal(Number(!this.controller.pedalLocked), "ui-lock");
     });
@@ -1154,6 +1170,15 @@ export class StageModule {
         this._refreshHarmonyDisplay();
       }
     });
+  }
+
+  releasePedalPointers() {
+    const btn = this.root.querySelector("#stage-sustain-btn");
+    for (const id of this.pedalPointers ?? []) {
+      this.controller.setPedal(0, `touch:${id}`);
+      if (btn?.hasPointerCapture(id)) btn.releasePointerCapture(id);
+    }
+    this.pedalPointers?.clear();
   }
 
   _flashDynamicLayer(layer) {
