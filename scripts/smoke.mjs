@@ -436,7 +436,7 @@ try {
     // Start from a visibly held key, then seek during active playback.
     await seek(1000);
     await page.waitForFunction(() => !document.querySelector('.piano-key[data-active="1"]'));
-    assert.equal(await page.locator("#stage-transport-pause").textContent(), "??");
+    assert.equal(await page.locator("#stage-transport-pause").textContent(), "\u6682\u505c");
     await seek(0);
     await sounding.waitFor({ state: "attached" });
     await click("#stage-transport-pause");
