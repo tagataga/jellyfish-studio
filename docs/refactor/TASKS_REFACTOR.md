@@ -28,7 +28,7 @@
 | T3 CSS 清理 | 已验收 | 21991dd | Codex | |
 | T4 声部与踏板 | 已验收 | 229c64f | Codex | 听感项并入 M2 |
 | T5 加载与 iOS | 已验收（真机并入 M2） | 2a004dd | Codex | 真机项并入 M2 |
-| T6 PianoController | 待审查 | fc2a16f | Codex | |
+| T6 PianoController | 已验收 | fc2a16f | Codex | |
 | T7 几何与触控视图 | 未开始 | | | 里程碑 M2（合测 T4–T7）；建议拆两次会话 |
 | T8 输入与 Transport | 未开始 | | | |
 | T9 和弦与乐谱台 | 未开始 | | | |
@@ -200,3 +200,4 @@
 - [T2 审查第1轮·一般] scripts/smoke.mjs：S3 点击停止后只检查停止按钮是否隐藏，未覆盖后续音符是否停止调度。（保留按钮状态断言，再用已有起音计数器检查停止后没有新的音源启动。）
 - [T4] 旧键盘力度条和乐谱台的力度分档回退仍使用 0.44 / 0.78。T7 替换键盘视图时，将两处接入音频引擎导出的 `VELOCITY_TIERS`。
 - [T4 审查第1轮·一般] docs/refactor/TASKS_REFACTOR.md:103：T4 自动验收要求 Chromium 与 Firefox smoke 均通过。审查包只记录了 Chromium 通过，执行方的 Firefox 试跑在启动阶段超时。（由 handoff 对同一提交补跑 `smoke --browser firefox`，并将结果纳入审查包。）
+- [T6 审查第1轮·一般] web/js/stage-module.js：录音日志现在随视觉事件延迟到 rAF 更新。清空录音时，已经收到但尚未派发的音符仍会在下一帧写回刚清空的日志。（按输入顺序同步更新录音数据，把录音控件和乐谱的绘制留在帧回调中。）
