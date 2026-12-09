@@ -162,8 +162,11 @@ function setupSettingsDialog() {
 }
 
 function setupStage() {
+  const root = document.getElementById("view-stage");
+  root.addEventListener("click", (event) => event.target.closest("button")?.blur());
+  root.addEventListener("change", (event) => event.target.closest("input,select")?.blur());
   stageMod = new StageModule({
-    rootEl: document.getElementById("view-stage"),
+    rootEl: root,
     midiBridge: midi,
     controller,
     keyboardView,
