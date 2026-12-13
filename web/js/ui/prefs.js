@@ -4,8 +4,9 @@ const LEGACY = [["mode", "jellyfish_keyboard_mode_v1"], ["zoom", "jellyfish_keyb
 const MODES = new Set(["zoom", "dual88"]);
 const PROFILES = new Set(["steinway_grand", "grand_warm", "upright_intimate", "bright_concert"]);
 const SPACES = new Set(["dry", "salon", "hall"]);
+const LANGS = new Set(["zh", "ja", "en"]);
 const BOOL_KEYS = ["keyHints", "glissando", "leverVelocity", "splitKey", "gestureLock", "velocityHints"];
-const KNOWN_KEYS = ["profile", "volume", "zoom", "mode", "tuning", "space", ...BOOL_KEYS];
+const KNOWN_KEYS = ["profile", "volume", "zoom", "mode", "tuning", "space", "lang", ...BOOL_KEYS];
 
 function defaults(defaultZoom) {
   return {
@@ -33,6 +34,7 @@ function validate(key, value) {
   if (key === "mode") return MODES.has(value) ? value : undefined;
   if (key === "profile") return PROFILES.has(value) ? value : undefined;
   if (key === "space") return SPACES.has(value) ? value : undefined;
+  if (key === "lang") return LANGS.has(value) ? value : undefined;
   return typeof value === "boolean" ? value : undefined;
 }
 

@@ -1121,6 +1121,25 @@ dialog::backdrop {
   border-top: 1px solid var(--border);
 }
 
+.jukebox-pack-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.jukebox-dialog .jukebox-list .jukebox-pack-remove {
+  padding: 4px 8px;
+  border-color: var(--border-strong);
+}
+
 @media (max-height: 500px), (max-width: 520px) {
   .jukebox-dialog .dialog-form {
     gap: 6px;
@@ -1734,12 +1753,23 @@ dialog::backdrop {
   fill: rgba(209, 161, 88, 0.22);
 }
 
-.staff-event--pending .staff-notehead { fill: #7f786d; }
-.staff-event--pending .staff-stem { stroke: #7f786d; }
-.staff-event--correct .staff-notehead { fill: #2b8a57; }
-.staff-event--correct .staff-stem { stroke: #2b8a57; }
-.staff-event--wrong .staff-notehead { fill: #c6453b; }
-.staff-event--wrong .staff-stem { stroke: #c6453b; }
+.stage-staff-mount .staff-svg { color: var(--text); }
+.stage-staff-mount :is(.staff-notehead, .staff-flag, .staff-rest, .staff-meter, .staff-ottava, .staff-accidental) {
+  fill: currentColor;
+}
+.stage-staff-mount :is(.staff-ledger, .staff-stem, .staff-barline, .staff-brace) {
+  stroke: currentColor;
+}
+.stage-staff-mount .staff-barline { opacity: .48; }
+.staff-meter { font: bold 28px Georgia, serif; }
+.staff-ottava { font: italic bold 13px Georgia, serif; }
+.stage-staff-mount .staff-notehead.staff-hollow { fill: none; stroke: currentColor; stroke-width: 2.5; }
+.staff-dot { stroke: currentColor; stroke-linecap: round; stroke-width: 4; }
+.staff-tie, .staff-extension { fill: none; stroke: currentColor; stroke-width: 1.6; }
+.staff-extension { stroke-dasharray: 4 3; }
+.staff-event--active { color: var(--accent-hover); }
+.staff-event--correct { color: var(--ok); }
+.staff-event--wrong { color: var(--err); }
 
 .staff-stage__footer {
   display: flex;
@@ -2582,6 +2612,28 @@ dialog::backdrop {
   padding: 0;
 }
 
+.metro-dialog { width: min(368px, calc(100vw - 24px)); }
+.metro-dialog label, .metro-presets { display: flex; align-items: center; gap: 8px; }
+.metro-dialog label :is(input, select) {
+  margin-left: auto;
+  width: 44%;
+  min-width: 0;
+  padding: 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  accent-color: var(--accent);
+  font-size: 16px;
+}
+.metro-dialog input:invalid { border-color: var(--err); }
+.metro-dialog small { color: var(--text-muted); line-height: 1.45; }
+.metro-dialog output { width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
+.metro-presets { gap: 4px; flex-wrap: wrap; }
+.metro-presets button { flex: 1; padding: 8px 4px; }
+#stage-metronome[data-beat] { background: var(--accent-soft); color: var(--accent-hover); transition: none; }
+#stage-metronome[data-beat="1"] { border-color: var(--accent); }
+#stage-metronome[data-beat="2"] { background: var(--accent); color: var(--bg); }
+
 .studio-dialog::backdrop {
   background: rgba(6, 7, 9, 0.72);
 
@@ -3040,6 +3092,16 @@ dialog::backdrop {
   }
 }
 
+#settings-dialog .settings-lang {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+#settings-dialog .dialog-note {
+  white-space: pre-line;
+  line-height: 1.55;
+}
 #settings-dialog .settings-preferences {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));

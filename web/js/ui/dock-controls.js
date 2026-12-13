@@ -13,7 +13,7 @@ export function showToast(msg, kind = "normal") {
   }, 2600);
 }
 
-export function setupDockControls({ keyboardView, midi, controller, prefs }) {
+export function setupDockControls({ keyboardView, midi, controller, prefs, i18n }) {
   const dock = document.getElementById("piano-dock");
   const toggleBtn = document.getElementById("dock-collapse-btn");
   const profileSelect = document.getElementById("dock-audio-profile");
@@ -31,10 +31,18 @@ export function setupDockControls({ keyboardView, midi, controller, prefs }) {
   const volumeSlider = document.getElementById("dock-volume");
   const noteReadout = document.getElementById("dock-note-readout");
   const pedalReadout = document.getElementById("dock-pedal-readout");
+  let lastNote = null;
+  let lastMidiStatus = null;
+
+  const t = (key, params) => i18n ? i18n.t(key, params) : key;
+
+  const updateCollapseLabel = () => {
+    toggleBtn.textContent = dock.classList.contains("is-collapsed") ? t("dockExpand") : t("dockCollapse");
+  };
 
   toggleBtn.addEventListener("click", () => {
-    const collapsed = dock.classList.toggle("is-collapsed");
-    toggleBtn.textContent = collapsed ? "展开" : "收起";
+    dock.classList.toggle("is-collapsed");
+    updateCollapseLabel();
   });
 
   const updateZoomUi = (ratio) => {
@@ -45,8 +53,19 @@ export function setupDockControls({ keyboardView, midi, controller, prefs }) {
         zoomReadout.textContent = "88×2";
       } else {
         const vis = keyboardView ? Math.round((keyboardView.scrollerEl?.clientWidth || 1000) / keyboardView.whiteKeyWidth) : 16;
-        zoomReadout.textContent = `${vis}白键`;
+        zoomReadout.textContent = t("dockWhiteKeys", { n: vis });
       }
+    }
+  };
+
+  const renderMidiStatus = (payload) => {
+    const pill = document.getElementById("midi-status-text");
+    const text = i18n ? i18n.midiStatus(payload) : (payload?.message ?? "");
+    const connected = Boolean(payload?.connected);
+    for (const target of [pill, document.getElementById("settings-midi-status")]) {
+      if (!target) continue;
+      target.textContent = text;
+      target.classList.toggle("is-connected", connected);
     }
   };
 
@@ -119,7 +138,8 @@ export function setupDockControls({ keyboardView, midi, controller, prefs }) {
 
   controller.on("key:visual", ({ midi: m, velocity, pressed }) => {
     if (!pressed) return;
-    noteReadout.textContent = `${formatNote(m)} · 力度 ${Math.round(velocity * 127)}`;
+    lastNote = { note: formatNote(m), vel: Math.round(velocity * 127) };
+    noteReadout.textContent = t("dockNoteReadout", lastNote);
   });
 
   controller.on("pedal:change", ({ down }) => {
@@ -127,18 +147,24 @@ export function setupDockControls({ keyboardView, midi, controller, prefs }) {
     pedalReadout.classList.toggle("is-pedal-down", down);
   });
 
-  midi.on("demoState", ({ playing, pending, started, name }) => {
+  midi.on("demoState", ({ playing, pending, started, key, name }) => {
     stopDemoBtn.hidden = !playing && !pending;
-    if (started) showToast(`正在示范演奏：${name}`);
+    if (started) {
+      const displayName = i18n ? i18n.demoTitle(key, name) : name;
+      showToast(t("toastDemoPlaying", { name: displayName }));
+    }
   });
 
-  midi.on("status", ({ connected, message }) => {
-    const pill = document.getElementById("midi-status-text");
-    for (const target of [pill, document.getElementById("settings-midi-status")]) {
-      if (!target) continue;
-      target.textContent = message;
-      target.classList.toggle("is-connected", connected);
-    }
+  midi.on("status", (payload) => {
+    lastMidiStatus = payload;
+    renderMidiStatus(payload);
     updateOctaveLabel();
+  });
+
+  i18n?.subscribe(() => {
+    updateCollapseLabel();
+    updateZoomUi(keyboardView.zoomRatio);
+    if (lastNote) noteReadout.textContent = t("dockNoteReadout", lastNote);
+    if (lastMidiStatus) renderMidiStatus(lastMidiStatus);
   });
 }

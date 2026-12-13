@@ -75,12 +75,15 @@ export function bindLifecycle({ keyboardView, stage, controller, midi }) {
 
 }
 
-export async function loadSamples(controller, showToast) {
+export async function loadSamples(controller, showToast, i18n) {
   const response = await fetch("assets/samples/v3-iowa-clean/manifest.json");
   if (!response.ok) throw new Error(`采样清单加载失败（HTTP ${response.status}）`);
   await controller.loadLocalSamples(await response.json());
   const { pp, mf, ff, total } = controller.getLoadedLayerSummary();
   if (total > 0 && controller.profile === "steinway_grand") {
-    showToast(`🎹 施坦威采样就绪（pp ${pp} · mf ${mf} · ff ${ff}）`);
+    const msg = i18n
+      ? i18n.t("toastSamplesReady", { pp, mf, ff })
+      : `🎹 施坦威采样就绪（pp ${pp} · mf ${mf} · ff ${ff}）`;
+    showToast(msg);
   }
 }

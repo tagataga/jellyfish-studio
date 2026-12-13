@@ -4,6 +4,7 @@
  * 2. 高清出版级多页 A4 乐谱 PDF（标准 PDF-1.4 二进制封装，iPad PWA 独立窗口 100% 稳定下载）
  */
 
+import { DEFAULT_CLOCK, parseMeter } from "../core/metronome.js";
 import { renderStaffSvg } from "./staff-svg.js";
 
 function timestampSlug() {
@@ -49,13 +50,13 @@ function asciiBytes(str) {
 /**
  * @param {Array<{t:number, type:'noteon'|'noteoff'|'pedal', midi?:number, velocity?:number, down?:boolean}>} rawEvents
  */
-export function exportMidiFile(rawEvents, title = "Jellyfish Studio") {
+export function buildMidiBytes(rawEvents, title = "Jellyfish Studio", clock = DEFAULT_CLOCK) {
   if (!Array.isArray(rawEvents) || rawEvents.length === 0) {
     throw new Error("暂无可导出的演奏记录");
   }
 
   const tpqn = 480;
-  const tempoUs = 500000; // 120 BPM => 1 quarter = 500ms => 1ms = 0.96 ticks
+  const tempoUs = Math.round(60000000 / clock.bpm);
   const ticksPerMs = (tpqn * 1000) / tempoUs;
   const t0 = rawEvents[0].t;
 
@@ -65,7 +66,8 @@ export function exportMidiFile(rawEvents, title = "Jellyfish Studio") {
   // Track Name Meta Event
   const nameBytes = asciiBytes(title);
   track.push(0x00, 0xff, 0x03, ...encodeVarLen(nameBytes.length), ...nameBytes);
-  // Set Tempo Meta Event (120 BPM)
+  const { beats, unit } = parseMeter(clock.meter);
+  track.push(0, 0xff, 0x58, 4, beats, Math.log2(unit), 24, 8);
   track.push(0x00, 0xff, 0x51, 0x03, (tempoUs >> 16) & 0xff, (tempoUs >> 8) & 0xff, tempoUs & 0xff);
   // Program Change -> Acoustic Grand Piano (0)
   track.push(0x00, 0xc0, 0x00);
@@ -111,7 +113,11 @@ export function exportMidiFile(rawEvents, title = "Jellyfish Studio") {
   ];
   const mtrk = [...asciiBytes("MTrk"), ...u32be(track.length), ...track];
 
-  const blob = new Blob([new Uint8Array([...header, ...mtrk])], { type: "audio/midi" });
+  return new Uint8Array([...header, ...mtrk]);
+}
+
+export function exportMidiFile(rawEvents, title, clock) {
+  const blob = new Blob([buildMidiBytes(rawEvents, title, clock)], { type: "audio/midi" });
   const filename = `jellyfish-live-${timestampSlug()}.mid`;
   triggerBlobDownload(blob, filename);
   return filename;
@@ -131,6 +137,12 @@ const PRINT_STAFF_SVG_STYLE = `
   .staff-notehead { fill: #12151a; }
   .staff-accidental { fill: #12151a; font-family: Georgia, serif; font-size: 23px; font-weight: 600; }
   .staff-active-halo { display: none; }
+  .staff-hollow { fill: none; stroke: currentColor; stroke-width: 2.5; }
+  .staff-dot { stroke: currentColor; stroke-linecap: round; stroke-width: 4; }
+  .staff-meter { font: bold 28px Georgia, serif; }
+  .staff-ottava { font: italic bold 13px Georgia, serif; }
+  .staff-tie, .staff-extension { fill: none; stroke: currentColor; stroke-width: 1.6; }
+  .staff-extension { stroke-dasharray: 4 3; }
 `;
 
 function svgToImage(svgEl) {
@@ -290,7 +302,7 @@ export async function exportScorePdfFile(phraseEvents, meta = {}) {
       ctx.fillStyle = "#5b6270";
       ctx.font = "400 22px 'Segoe UI', 'PingFang SC', sans-serif";
       ctx.fillText(
-        `Live Transcription  ·  ${dateStr}  ·  A4 = ${tuning} Hz  ·  ${phraseEvents.length} Events`,
+        `Live Transcription  ·  ${dateStr}  ·  A4 = ${tuning} Hz  ·  ♩ = ${meta.bpm}`,
         pageWidth / 2,
         160
       );
@@ -310,26 +322,30 @@ export async function exportScorePdfFile(phraseEvents, meta = {}) {
 
     const pageSystems = systems.slice(p * systemsPerPage, (p + 1) * systemsPerPage);
     const startY = p === 0 ? 225 : 140;
-    const rowHeight = 420;
     const drawW = pageWidth - marginX * 2;
-    const drawH = Math.round(drawW * (310 / 880));
 
-    for (let si = 0; si < pageSystems.length; si++) {
-      const chunk = pageSystems[si];
+    const rows = pageSystems.map(chunk => {
       renderStaffSvg(scratch, {
         clef: "grand",
-        keySig: "C",
-        width: 880,
+        keySig: meta.keySig,
+        signature: meta.signature,
+        width: 1100,
         fixedSlots: eventsPerSystem,
-        barEvery: 4,
-        events: chunk.map((ev) => ({ notes: ev.notes, state: "pending" })),
+        events: chunk.map(ev => ({ ...ev, state: "pending" })),
       });
-      const svgEl = scratch.querySelector("svg");
-      if (svgEl) {
-        const img = await svgToImage(svgEl);
-        const y = startY + si * rowHeight;
-        ctx.drawImage(img, marginX, y, drawW, drawH);
-      }
+      return scratch.firstChild;
+    });
+    // Share a scale across the page. Extra ledger lines consume vertical
+    // whitespace instead of shrinking one system independently.
+    const boxes = rows.map(row => row.viewBox.baseVal);
+    const scale = Math.min(drawW / Math.max(...boxes.map(b => b.width)),
+      408 * rows.length / boxes.reduce((sum, b) => sum + b.height, 0));
+    let y = startY;
+    for (const [si, row] of rows.entries()) {
+      const img = await svgToImage(row);
+      const { width, height } = boxes[si];
+      ctx.drawImage(img, (pageWidth - width * scale) / 2, y, width * scale, height * scale);
+      y += height * scale + 12;
     }
 
     // 页脚页码

@@ -9,26 +9,17 @@
  */
 
 import { ChordDetector, formatNote } from "../core/chord-detector.js";
+import { transcribe } from "../core/notation.js";
+import { DEFAULT_CLOCK } from "../core/metronome.js";
+import { bindMetronome } from "./metronome-panel.js";
 import { renderStaffSvg } from "./staff-svg.js";
 import { exportMidiFile, exportScorePdfFile } from "./export-utils.js";
-import { DEMO_PERFORMANCES, DEMO_STYLES, getSimilarDemos, listDemosByFilter, parseMidiArrayBuffer } from "../core/demo-repertoire.js";
+import { parseMidiArrayBuffer } from "../core/demo-repertoire.js";
+import { buildRepertoireCatalog, makePackStyleId } from "../core/repertoire-packs.js";
+import { createPackStore } from "./pack-store.js";
 
 const SPACE_OPTIONS = [
   { id: "dry", label: "Dry" }, { id: "salon", label: "Salon" }, { id: "hall", label: "Hall" },
-];
-const PC_STAFF_SPEC = [
-  { letter: "C", acc: "" },
-  { letter: "D", acc: "b" },
-  { letter: "D", acc: "" },
-  { letter: "E", acc: "b" },
-  { letter: "E", acc: "" },
-  { letter: "F", acc: "" },
-  { letter: "G", acc: "b" },
-  { letter: "G", acc: "" },
-  { letter: "A", acc: "b" },
-  { letter: "A", acc: "" },
-  { letter: "B", acc: "b" },
-  { letter: "B", acc: "" },
 ];
 
 export function buildOneLineJellyfishSvg(idPrefix = "jf") {
@@ -92,10 +83,26 @@ export const ICON_ZOOM_1TO1 = `
   </svg>
 `;
 
-function bindJukebox(dialog, opener, midi, controller) {
+function bindJukebox(dialog, opener, midi, controller, notify, i18n) {
   const list = dialog.querySelector(".jukebox-list");
   const filters = dialog.querySelector(".jukebox-filters");
+  const packBtn = dialog.querySelector("#stage-pack-import-btn");
+  const packInput = dialog.querySelector("#stage-pack-import-input");
+  const packStore = createPackStore();
+  let catalog = buildRepertoireCatalog();
+  let activeFilter = "featured";
   let expanded;
+  const t = (key, params) => (i18n ? i18n.t(key, params) : key);
+  const trackName = (key, fallback) => (i18n ? i18n.demoTitle(key, fallback) : fallback);
+  const styleText = (id, fallback) => (i18n ? i18n.styleLabel(id, fallback) : (id === "virtuoso" ? "炫技" : fallback));
+  const reasonText = reason => (i18n ? i18n.demoReason(reason) : reason);
+
+  function applyCatalog(packs) {
+    catalog = buildRepertoireCatalog(packs);
+    midi.setExternalCatalog(catalog);
+  }
+
+  const ready = packStore.loadPacks().then(applyCatalog).catch(() => {});
 
   function button(className, text, action) {
     const btn = document.createElement("button");
@@ -109,12 +116,13 @@ function bindJukebox(dialog, opener, midi, controller) {
   function updatePlay(btn) {
     const active = btn.dataset.demoKey === midi.demoPlayingKey;
     btn.classList.toggle("is-playing", active);
-    btn.dataset.badge = active ? "■ 停止" : "▶ 试听";
-    btn.setAttribute("aria-label", `${active ? "停止" : "试听"} ${btn.textContent}，${btn.dataset.detail}`);
+    btn.dataset.badge = active ? t("stopBadge") : t("playBadge");
+    btn.setAttribute("aria-label", `${active ? t("stopVerb") : t("playVerb")} ${btn.textContent}, ${btn.dataset.detail}`);
   }
 
   function playButton(key, detail, className) {
-    const btn = button(className, DEMO_PERFORMANCES[key].name, () => {
+    const demo = catalog.performances[key];
+    const btn = button(className, trackName(key, demo.name), () => {
       controller.unlock();
       if (midi.demoPlayingKey === key) {
         midi.stopDemo();
@@ -134,7 +142,7 @@ function bindJukebox(dialog, opener, midi, controller) {
     if (!expanded) return;
     expanded.setAttribute("aria-expanded", "false");
     expanded.removeAttribute("aria-controls");
-    list.querySelector(".jukebox-similar").remove();
+    list.querySelector(".jukebox-similar")?.remove();
     expanded = null;
   }
 
@@ -156,35 +164,37 @@ function bindJukebox(dialog, opener, midi, controller) {
       const heading = document.createElement("h4");
       heading.id = "jukebox-pivot";
       heading.tabIndex = -1;
-      const title = DEMO_PERFORMANCES[pivot].name.split(" · ").at(-1);
-      heading.textContent = `与《${title.replaceAll("《", "〈").replaceAll("》", "〉")}》相似`;
+      const fullTitle = trackName(pivot, catalog.performances[pivot].name);
+      const title = fullTitle.split(" · ").at(-1).replaceAll("《", "〈").replaceAll("》", "〉");
+      heading.textContent = t("similarHeading", { title });
       panel.replaceChildren(heading);
       if (history.length) {
-        panel.append(button("jukebox-back", "← 返回", () => {
+        panel.append(button("jukebox-back", t("similarBack"), () => {
           const previous = history.pop();
           showPivot(previous.pivot, previous.count);
         }));
       }
       let shown = 0;
       function appendBatch(limit) {
-        const { items, hasMore } = getSimilarDemos(pivot, { offset: shown, limit });
+        const { items, hasMore } = catalog.getSimilar(pivot, { offset: shown, limit });
         for (const item of items) {
           const row = document.createElement("div");
           row.className = "jukebox-sim-row";
-          const next = button("jukebox-sim-pivot", "相似 ›", () => {
+          const itemTitle = trackName(item.key, item.demo.name);
+          const next = button("jukebox-sim-pivot", t("similarNext"), () => {
             history.push({ pivot, count: shown });
             showPivot(item.key);
           });
           next.dataset.similarPivot = item.key;
-          next.setAttribute("aria-label", `以${item.demo.name}推荐相似曲目`);
-          const play = playButton(item.key, item.reason, "jukebox-sim-play");
+          next.setAttribute("aria-label", t("similarPivotAria", { name: itemTitle }));
+          const play = playButton(item.key, reasonText(item.reason), "jukebox-sim-play");
           row.append(play, next);
           panel.append(row);
           if (shown && item === items[0]) play.focus();
         }
         shown += items.length;
         if (hasMore && shown < 12) {
-          const more = button("jukebox-more", "更多相似", () => {
+          const more = button("jukebox-more", t("similarMore"), () => {
             more.remove();
             appendBatch(4);
           });
@@ -199,29 +209,69 @@ function bindJukebox(dialog, opener, midi, controller) {
     showPivot(key);
   }
 
+  function renderFilters() {
+    filters.replaceChildren();
+    for (const [id, label] of Object.entries(catalog.styles)) {
+      const filter = button("jukebox-filter", styleText(id, label), () => selectFilter(id));
+      filter.dataset.filter = id;
+      filters.append(filter);
+    }
+  }
+
+  async function refreshCatalog(nextFilter = activeFilter) {
+    const packs = await packStore.loadPacks();
+    applyCatalog(packs);
+    if (!dialog.open) return;
+    renderFilters();
+    const target = Object.hasOwn(catalog.styles, nextFilter) ? nextFilter : "featured";
+    selectFilter(target);
+  }
+
   function selectFilter(id) {
+    activeFilter = id;
     collapse();
     list.replaceChildren();
     list.scrollTop = 0;
     for (const btn of filters.children) {
       btn.setAttribute("aria-pressed", String(btn.dataset.filter === id));
     }
-    const entries = listDemosByFilter(id);
+    const packSummary = catalog.getPackByStyle(id);
+    if (packSummary) {
+      const bar = document.createElement("div");
+      bar.className = "jukebox-pack-bar";
+      const meta = document.createElement("span");
+      const packTitle = styleText(packSummary.styleId, packSummary.packName);
+      meta.textContent = t("packMeta", { name: packTitle, n: packSummary.count });
+      const removeBtn = button("jukebox-pack-remove", t("packRemove"), async () => {
+        if (catalog.performances[midi.demoPlayingKey]?.packId === packSummary.packId) {
+          midi.stopDemo();
+        }
+        await packStore.deletePack(packSummary.packId);
+        await refreshCatalog("featured");
+        notify?.(t("toastPackRemoved", { name: packTitle }));
+      });
+      removeBtn.dataset.packRemove = packSummary.packId;
+      bar.append(meta, removeBtn);
+      list.append(bar);
+    }
+    const entries = catalog.listByFilter(id);
     function appendPage(offset) {
       const page = id === "all" ? entries.slice(offset, offset + 12) : entries;
-      // 每行共用网格的两列，不为 37 行额外挂载容器与徽章。
+      // 每行共用网格的两列，不为全量曲目额外挂载容器与徽章。
       for (const [key, demo] of page) {
-        const play = playButton(key, `${demo.composer} · ${demo.styleLabel}`, "jukebox-entry jukebox-item");
-        const toggle = button("jukebox-sim-toggle", "相似", () => togglePanel(toggle, key));
+        const displayName = trackName(key, demo.name);
+        const detail = `${demo.composer} · ${styleText(demo.style, demo.styleLabel)}`;
+        const play = playButton(key, detail, "jukebox-entry jukebox-item");
+        const toggle = button("jukebox-sim-toggle", t("similarBtn"), () => togglePanel(toggle, key));
         toggle.dataset.similarToggle = key;
         toggle.setAttribute("aria-expanded", "false");
-        toggle.setAttribute("aria-label", `与${demo.name}相似的曲目`);
+        toggle.setAttribute("aria-label", t("similarToggleAria", { name: displayName }));
         list.append(play, toggle);
         if (offset && key === page[0][0]) play.focus();
       }
       const end = offset + page.length;
       if (end < entries.length) {
-        const more = button("jukebox-more", `加载更多曲目（剩余 ${entries.length - end} 首）`, () => {
+        const more = button("jukebox-more", t("loadMoreTracks", { n: entries.length - end }), () => {
           more.remove();
           appendPage(end);
         });
@@ -232,12 +282,46 @@ function bindJukebox(dialog, opener, midi, controller) {
     appendPage(0);
   }
 
-  opener.addEventListener("click", () => {
-    for (const [id, label] of Object.entries(DEMO_STYLES)) {
-      const filter = button("jukebox-filter", id === "virtuoso" ? "炫技" : label, () => selectFilter(id));
-      filter.dataset.filter = id;
-      filters.append(filter);
+  packBtn?.addEventListener("click", () => packInput.click());
+  packInput?.addEventListener("change", async () => {
+    const files = Array.from(packInput.files || []);
+    packInput.value = "";
+    if (!files.length) return;
+    try {
+      await ready;
+      const packFiles = files.filter(f => /\.(?:json|jfpack)$/i.test(f.name) || f.type === "application/json");
+      const midiFiles = files.filter(f => /\.midi?$/i.test(f.name) || f.type === "audio/midi");
+      let focusFilter = activeFilter;
+      const summary = [];
+      for (const file of packFiles) {
+        const saved = await packStore.importPackFile(file);
+        focusFilter = makePackStyleId(saved.packId);
+        summary.push(t("toastPackCount", { name: saved.packName, n: saved.tracks.length }));
+      }
+      if (midiFiles.length) {
+        const { pack, added } = await packStore.importMidiFilesToFavorites(midiFiles);
+        focusFilter = makePackStyleId(pack.packId);
+        summary.push(t("toastFavoritesAdded", { n: added }));
+      }
+      if (!summary.length) {
+        throw new Error(t("toastPackPickHint"));
+      }
+      await refreshCatalog(focusFilter);
+      notify?.(t("toastPackImported", { summary: summary.join(" / ") }));
+    } catch (err) {
+      notify?.(t("toastPackError", { msg: err.message }), "error");
     }
+  });
+
+  i18n?.subscribe(() => {
+    if (!dialog.open) return;
+    renderFilters();
+    selectFilter(Object.hasOwn(catalog.styles, activeFilter) ? activeFilter : "featured");
+  });
+
+  opener.addEventListener("click", async () => {
+    await ready;
+    renderFilters();
     selectFilter("featured");
     dialog.showModal();
     filters.scrollLeft = 0;
@@ -261,13 +345,15 @@ function bindJukebox(dialog, opener, midi, controller) {
 }
 
 export class StageModule {
-  constructor({ rootEl, midiBridge, controller, keyboardView, prefs, notify }) {
+  constructor({ rootEl, midiBridge, controller, keyboardView, prefs, i18n, notify }) {
     this.root = rootEl;
     this.midi = midiBridge;
     this.controller = controller;
     this.keyboard = keyboardView;
+    this.i18n = i18n;
     this.notify = notify;
     this.prefs = prefs;
+    this._t = (key, params) => (this.i18n ? this.i18n.t(key, params) : key);
     this.localSessionScores = [];
     this.chord = new ChordDetector();
     this.chord.on("chord:change", detail => this._renderHarmony(detail));
@@ -300,7 +386,10 @@ export class StageModule {
 
     // 实时演奏记录流（支持大谱表滚动显示 + 施坦威原样回放 + MIDI / PDF 导出）
     this.rawMidiLog = [];      // { t, type, midi?, velocity?, down? }
-    this.phraseHistory = [];   // { t, notes: [...] }
+    this.phraseHistory = [];   // { t, notes: [{ midi, end? }] }
+    this.heldNotes = new Map();
+    this.clock = { ...DEFAULT_CLOCK };
+    this.captureOffset = 0;
     this._isReplaying = false;
 
     this._pulseTimer = null;
@@ -315,6 +404,12 @@ export class StageModule {
     this._bindEvents();
     this._applyPrefs(prefs.get());
     prefs.subscribe(state => this._applyPrefs(state));
+    this.i18n?.subscribe(() => {
+      this._rebuildScoreSelect();
+      this._syncCaptureBar();
+      const pauseBtn = this.root.querySelector("#stage-transport-pause");
+      if (pauseBtn) pauseBtn.textContent = this._playbackState === "playing" ? this._t("transportPause") : this._t("transportResume");
+    });
     this._bindMidi();
     window.addEventListener("layout:dock-resized", () => {
       if (this.scoreMode && this.pdfDoc) this._schedulePdfRender(80);
@@ -352,12 +447,12 @@ export class StageModule {
     const previous = select.value;
     const placeholder = document.createElement("option");
     placeholder.value = "";
-    placeholder.textContent = `— 乐谱 (${this.localSessionScores.length}) —`;
+    placeholder.textContent = this._t("scoreSelectLabel", { n: this.localSessionScores.length });
     select.replaceChildren(placeholder);
 
     if (this.localSessionScores.length > 0) {
       const group = document.createElement("optgroup");
-      group.label = "本地打开";
+      group.label = this._t("scoreLocalGroup");
       for (const score of this.localSessionScores) {
         const option = document.createElement("option");
         option.value = score.id;
@@ -391,8 +486,8 @@ export class StageModule {
           <div class="stage-chord-zone">
             <div class="stage-chord-row">
               <div class="stage-chord-name tabular" id="stage-chord-name">Jellyfish</div>
-              <small id="stage-velocity-hints" hidden>力度区：键根 pp · 中段 mf · 键尖 ff</small>
-              <div class="dyn-meter" id="stage-dyn-meter" title="Steinway 3-Layer Dynamics (pp / mf / ff)">
+              <small id="stage-velocity-hints" data-i18n="velocityHintBar" hidden>键根 pp · 中段 mf · 键尖 ff</small>
+              <div class="dyn-meter" id="stage-dyn-meter" title="施坦威三层力度（pp / mf / ff）" data-i18n-title="stageDynTitle">
                 <span data-dyn="pp">pp</span>
                 <span data-dyn="mf">mf</span>
                 <span data-dyn="ff">ff</span>
@@ -402,14 +497,16 @@ export class StageModule {
           </div>
 
           <div class="stage-quick-pills">
-            <!-- 试听曲库 / 自动演奏（10 首古典与印象派精选 + 本地 MIDI 播放） -->
-            <button type="button" class="jf-pill jf-pill--icon" id="stage-jukebox-btn" title="Demo Repertoire & MIDI Player / 试听曲库与本地 MIDI 演奏">
+            <button type="button" class="jf-pill tabular" id="stage-metronome" aria-haspopup="dialog"
+              data-i18n-title="metroTitle" data-i18n-aria="metroTitle">♩ 120</button>
+            <!-- 试听曲库 / 自动演奏 -->
+            <button type="button" class="jf-pill jf-pill--icon" id="stage-jukebox-btn" title="试听曲库" data-i18n-title="stageDemoTitle">
               <span aria-hidden="true">♫</span>
               <span id="stage-jukebox-label">Demo</span>
             </button>
 
-            <!-- 乐谱架开关（翻开的双页谱架图标） -->
-            <button type="button" class="jf-pill jf-pill--icon" id="stage-score-toggle" title="Score Stand / 上半屏双页乐谱">
+            <!-- 乐谱架开关 -->
+            <button type="button" class="jf-pill jf-pill--icon" id="stage-score-toggle" title="双页乐谱" data-i18n-title="stageScoreTitle">
               <svg viewBox="0 0 20 16" width="16" height="14" fill="none" stroke="currentColor" stroke-width="1.4">
                 <path d="M2 2.5C5 1.8 8 2.2 10 3.6c2-1.4 5-1.8 8-1.1v10.8c-3-.7-6-.3-8 1.1-2-1.4-5-1.8-8-1.1V2.5Z"/>
                 <path d="M10 3.6v10.8"/>
@@ -417,8 +514,8 @@ export class StageModule {
               <span>Score</span>
             </button>
 
-            <!-- 实时大谱表开关（五线谱图标） -->
-            <button type="button" class="jf-pill jf-pill--icon is-active" id="stage-toggle-staff" title="Live Grand Staff / 实时大谱表">
+            <!-- 实时大谱表开关 -->
+            <button type="button" class="jf-pill jf-pill--icon is-active" id="stage-toggle-staff" title="实时大谱表" data-i18n-title="stageStaffTitle">
               <svg viewBox="0 0 20 14" width="16" height="12" fill="none" stroke="currentColor" stroke-width="1.15">
                 <path d="M1 2.5h18M1 5.5h18M1 8.5h18M1 11.5h18"/>
                 <ellipse cx="10" cy="7" rx="2.4" ry="1.7" fill="currentColor"/>
@@ -426,19 +523,19 @@ export class StageModule {
             </button>
 
             <!-- 国际音高标准 440 / 442 Hz -->
-            <button type="button" class="jf-pill tabular" id="stage-tuning-btn" title="Concert Pitch A4 = 440 / 442 Hz">440 Hz</button>
+            <button type="button" class="jf-pill tabular" id="stage-tuning-btn" title="标准音高 A4 = 440 / 442 Hz" data-i18n-title="stageTuningTitle">440 Hz</button>
 
             <!-- 声场（Dry / Salon / Hall） -->
-            <button type="button" class="jf-pill is-active" id="stage-space-btn" title="Acoustic Space (Dry / Salon / Hall)">Salon</button>
+            <button type="button" class="jf-pill is-active" id="stage-space-btn" title="声场（Dry / Salon / Hall）" data-i18n-title="stageSpaceTitle">Salon</button>
 
             <!-- 动态力度符号（pp—ff vs mf） -->
-            <button type="button" class="jf-pill jf-pill--serif is-active" id="stage-lever-btn" title="Touch Velocity Curve (pp–ff Dynamic / mf Fixed)">pp—ff</button>
+            <button type="button" class="jf-pill jf-pill--serif is-active" id="stage-lever-btn" title="触键力度曲线" data-i18n-title="stageLeverTitle">pp—ff</button>
 
             <!-- 滑奏符号（gliss.） -->
-            <button type="button" class="jf-pill jf-pill--serif is-active" id="stage-gliss-btn" title="Glissando Slide">gliss.</button>
+            <button type="button" class="jf-pill jf-pill--serif is-active" id="stage-gliss-btn" title="滑奏" data-i18n-title="stageGlissTitle">gliss.</button>
 
-            <!-- 单指跨缝双键（拇指同时压两键） -->
-            <button type="button" class="jf-pill jf-pill--icon is-active" id="stage-splitkey-btn" title="Split-Key Press / 单指按在键缝同时触发两键">
+            <!-- 单指跨缝双键 -->
+            <button type="button" class="jf-pill jf-pill--icon is-active" id="stage-splitkey-btn" title="一指双键" data-i18n-title="stageSplitTitle">
               <svg viewBox="0 0 18 14" width="15" height="12" fill="none" stroke="currentColor" stroke-width="1.3">
                 <rect x="1.5" y="1.5" width="7.5" height="11" rx="1"/>
                 <rect x="9" y="1.5" width="7.5" height="11" rx="1"/>
@@ -447,8 +544,8 @@ export class StageModule {
               <span class="tabular">2</span>
             </button>
 
-            <!-- App 内一键防误触手势锁（关闭/开启多指手势拦截） -->
-            <button type="button" class="jf-pill jf-pill--icon is-active" id="stage-gesture-lock" title="Touch Gesture Lock / 开启或关闭 iOS 防误触手势拦截">
+            <!-- 防误触锁 -->
+            <button type="button" class="jf-pill jf-pill--icon is-active" id="stage-gesture-lock" title="防误触锁" data-i18n-title="stageTouchLockTitle">
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.45">
                 <rect x="3.5" y="7.2" width="9" height="6.8" rx="1.8"/>
                 <path d="M5.5 7.2V5.1a2.5 2.5 0 0 1 5 0v2.1"/>
@@ -457,7 +554,7 @@ export class StageModule {
             </button>
 
             <!-- 纯享全屏图标 -->
-            <button type="button" class="jf-pill jf-pill--icon" id="stage-pure-btn" title="Zen Fullscreen / 纯享全屏">
+            <button type="button" class="jf-pill jf-pill--icon" id="stage-pure-btn" title="纯享全屏" data-i18n-title="stagePureTitle">
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.45">
                 <path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/>
               </svg>
@@ -473,23 +570,23 @@ export class StageModule {
           <div class="stage-staff-glass" id="stage-staff-glass">
             <div class="stage-staff-mount" id="stage-staff-mount"></div>
             <div class="staff-capture-bar">
-              <span class="capture-count tabular" id="stage-capture-count">0 notes</span>
+              <span class="capture-count tabular" id="stage-capture-count" data-i18n="stageNotesEmpty">0 音</span>
               <div class="capture-actions">
-                <button type="button" class="jf-mini-btn" id="stage-replay-btn" title="Replay / 回放刚才的演奏" disabled>▶</button>
-                <button type="button" class="jf-mini-btn tabular" id="stage-export-midi" title="Export Standard MIDI (.mid)" disabled>MID</button>
-                <button type="button" class="jf-mini-btn tabular" id="stage-export-pdf" title="Export Score PDF (.pdf)" disabled>PDF</button>
-                <button type="button" class="jf-mini-btn" id="stage-clear-history" title="Clear / 清空记录" disabled>✕</button>
+                <button type="button" class="jf-mini-btn" id="stage-replay-btn" title="回放" data-i18n-title="stageReplayTitle" disabled>▶</button>
+                <button type="button" class="jf-mini-btn tabular" id="stage-export-midi" title="导出 MIDI" data-i18n-title="stageExportMidTitle" disabled>MID</button>
+                <button type="button" class="jf-mini-btn tabular" id="stage-export-pdf" title="导出乐谱 PDF" data-i18n-title="stageExportPdfTitle" disabled>PDF</button>
+                <button type="button" class="jf-mini-btn" id="stage-clear-history" title="清空记录" data-i18n-title="stageClearTitle" disabled>✕</button>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- 中央主区 B：全屏剧场式双页 PDF 乐谱架（工具条下置紧贴琴键上方，彻底避开 iPadOS 顶边系统按钮） -->
+        <!-- 中央主区 B：全屏剧场式双页 PDF 乐谱架 -->
         <div class="stage-score-stand" id="stage-score-stand" hidden>
           <div class="score-stand-pages" id="stage-score-pages">
             <div class="score-empty-hint" id="stage-score-empty">
-              <p>点 <strong>+ PDF</strong> 打开本地乐谱</p>
-              <p class="muted-note">严格原比例自由缩放 · 左右滑动或点击两侧空白翻 2 页 · 下方 ‹ › 微调翻 1 页</p>
+              <p data-i18n="scoreEmptyHint">点 + PDF 打开本地乐谱</p>
+              <p class="muted-note" data-i18n="scoreEmptySub">双指缩放 · 左右滑翻页 · ‹ › 单页微调</p>
             </div>
             <div class="score-canvas-pair" id="stage-score-canvas-pair" hidden>
               <div class="score-page-slot" id="stage-page-slot-1">
@@ -501,40 +598,40 @@ export class StageModule {
             </div>
           </div>
 
-          <button type="button" class="score-bar-restore" id="stage-score-bar-restore" hidden title="展开乐谱工具栏">
+          <button type="button" class="score-bar-restore" id="stage-score-bar-restore" hidden title="展开工具栏" data-i18n-title="scoreBarRestore">
             <span>Score ▴</span>
           </button>
 
           <div class="score-stand-bar" id="stage-score-bar">
             <div class="score-stand-left">
               <select id="stage-score-select" class="field-input field-input--xs score-select"></select>
-              <button type="button" class="jf-chip" id="stage-score-local-btn" title="打开本地 PDF 乐谱">+ PDF</button>
+              <button type="button" class="jf-chip" id="stage-score-local-btn" title="打开本地 PDF" data-i18n-title="scoreOpenPdf">+ PDF</button>
               <input type="file" id="stage-score-file-input" accept="application/pdf,.pdf" multiple hidden />
             </div>
 
             <div class="score-stand-mid">
-              <button type="button" class="jf-chip" id="stage-pdf-prev" title="上一页（翻 1 页）" aria-label="Previous 1 page">‹</button>
+              <button type="button" class="jf-chip" id="stage-pdf-prev" title="上一页" data-i18n-title="scorePrevPage" aria-label="上一页" data-i18n-aria="scorePrevPage">‹</button>
               <span class="score-page-readout tabular" id="stage-pdf-page-readout">—</span>
-              <button type="button" class="jf-chip" id="stage-pdf-next" title="下一页（翻 1 页）" aria-label="Next 1 page">›</button>
+              <button type="button" class="jf-chip" id="stage-pdf-next" title="下一页" data-i18n-title="scoreNextPage" aria-label="下一页" data-i18n-aria="scoreNextPage">›</button>
 
-              <div class="score-zoom-cluster" title="PDF Zoom / 自由缩放乐谱（不拉伸）">
-                <button type="button" class="jf-chip" id="stage-pdf-zoom-out" aria-label="Zoom out">−</button>
-                <button type="button" class="jf-chip tabular" id="stage-pdf-zoom-reset" title="Reset Fit">100%</button>
-                <button type="button" class="jf-chip" id="stage-pdf-zoom-in" aria-label="Zoom in">+</button>
+              <div class="score-zoom-cluster" title="缩放乐谱" data-i18n-title="scoreZoom">
+                <button type="button" class="jf-chip" id="stage-pdf-zoom-out" aria-label="缩小" data-i18n-aria="dockZoomOut">−</button>
+                <button type="button" class="jf-chip tabular" id="stage-pdf-zoom-reset" title="适合页面" data-i18n-title="scoreZoomReset">100%</button>
+                <button type="button" class="jf-chip" id="stage-pdf-zoom-in" aria-label="放大" data-i18n-aria="dockZoomIn">+</button>
               </div>
             </div>
 
             <div class="score-stand-right">
               <div class="mode-seg mode-seg--xs" role="group" aria-label="Page spread">
-                <button type="button" class="mode-seg__btn" data-spread="1" title="Single Page">1P</button>
-                <button type="button" class="mode-seg__btn is-active" data-spread="2" title="Two Pages Side-by-Side">2P</button>
+                <button type="button" class="mode-seg__btn" data-spread="1" title="单页" data-i18n-title="scoreSpread1">1P</button>
+                <button type="button" class="mode-seg__btn is-active" data-spread="2" title="双页" data-i18n-title="scoreSpread2">2P</button>
               </div>
               <div class="mode-seg mode-seg--xs" role="group" aria-label="Keyboard layout">
-                <button type="button" class="mode-seg__btn" data-kb-mode="dual88" title="Dual 88">88</button>
-                <button type="button" class="mode-seg__btn is-active" data-kb-mode="zoom" title="1:1 Zoom">1:1</button>
+                <button type="button" class="mode-seg__btn" data-kb-mode="dual88" title="双排 88 键" data-i18n-title="dockModeDual">88</button>
+                <button type="button" class="mode-seg__btn is-active" data-kb-mode="zoom" title="等比大键" data-i18n-title="dockModeZoom">1:1</button>
               </div>
-              <button type="button" class="jf-chip" id="stage-score-bar-collapse" title="收起工具栏让谱面 100% 无遮挡">▾</button>
-              <button type="button" class="jf-chip" id="stage-score-close" title="退出乐谱模式">✕</button>
+              <button type="button" class="jf-chip" id="stage-score-bar-collapse" title="收起工具栏" data-i18n-title="scoreBarCollapse">▾</button>
+              <button type="button" class="jf-chip" id="stage-score-close" title="关闭乐谱" data-i18n-title="scoreClose">✕</button>
             </div>
           </div>
 
@@ -544,34 +641,36 @@ export class StageModule {
         <dialog class="studio-dialog jukebox-dialog" id="stage-jukebox-dialog" closedby="any" aria-labelledby="stage-jukebox-title">
           <div class="dialog-form">
             <div class="dialog-head">
-              <h3 id="stage-jukebox-title">♫ 施坦威试听曲库</h3>
+              <h3 id="stage-jukebox-title" data-i18n="jukeboxTitle">试听曲库</h3>
               <div class="jukebox-head-actions">
-                <button type="button" class="btn btn-subtle btn-xs" id="stage-midi-load-btn" title="打开本地任意 .mid 标准 MIDI 文件自动演奏">+ MIDI</button>
+                <button type="button" class="btn btn-subtle btn-xs" id="stage-pack-import-btn" data-i18n="jukeboxImportPack" title="导入 .jfpack.json 曲库包或收藏 .mid" data-i18n-title="jukeboxImportPackTitle">+ 曲库包</button>
+                <input type="file" id="stage-pack-import-input" accept=".json,.jfpack,.mid,.midi,application/json,audio/midi" multiple hidden />
+                <button type="button" class="btn btn-subtle btn-xs" id="stage-midi-load-btn" data-i18n="jukeboxImportMidi" title="打开本地 .mid 即时试听" data-i18n-title="jukeboxImportMidiTitle">+ MIDI</button>
                 <input type="file" id="stage-midi-file-input" accept=".mid,.midi,audio/midi" hidden />
-                <button type="button" class="icon-close" id="stage-jukebox-close" aria-label="关闭">×</button>
+                <button type="button" class="icon-close" id="stage-jukebox-close" aria-label="关闭" data-i18n-aria="close">×</button>
               </div>
             </div>
             <div id="stage-transport-controls" hidden>
               <button type="button" class="btn btn-subtle btn-xs" id="stage-transport-pause">暂停</button>
-              <label>进度 <input id="stage-transport-seek" type="range" min="0" max="0" step="1" value="0"></label>
-              <label>速度 <select id="stage-transport-tempo">
+              <label data-i18n-label="transportSeek">进度 <input id="stage-transport-seek" type="range" min="0" max="0" step="1" value="0"></label>
+              <label data-i18n-label="transportTempo">速度 <select id="stage-transport-tempo">
                 <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option>
                 <option value="1.25">1.25×</option><option value="1.5">1.5×</option>
               </select></label>
             </div>
-            <div class="jukebox-filters" role="group" aria-label="筛选曲目"></div>
+            <div class="jukebox-filters" role="group" aria-label="按流派筛选" data-i18n-aria="jukeboxFiltersAria"></div>
             <div class="jukebox-list" id="stage-jukebox-list"></div>
           </div>
         </dialog>
 
-        <!-- 底部 HUD：花体 Ped. 踏板 + 全球通用 88 / 1:1 键盘模式图式切换器 -->
+        <!-- 底部 HUD -->
         <div class="stage-bottom-hud">
           <div class="sustain-cluster" id="stage-sustain-wrap">
-            <button type="button" class="sustain-pedal-btn" id="stage-sustain-btn" aria-label="Sustain Pedal">
+            <button type="button" class="sustain-pedal-btn" id="stage-sustain-btn" aria-label="延音踏板" data-i18n-aria="pedalAria">
               <span class="sustain-dot"></span>
               <span class="ped-glyph">Ped.</span>
             </button>
-            <button type="button" class="sustain-lock-btn" id="stage-sustain-lock" title="Hold Ped.">
+            <button type="button" class="sustain-lock-btn" id="stage-sustain-lock" title="锁定踏板" data-i18n-title="pedalLockTitle">
               <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5">
                 <rect x="3.5" y="7.2" width="9" height="6.8" rx="1.8"/>
                 <path d="M5.5 7.2V5.1a2.5 2.5 0 0 1 5 0v2.1"/>
@@ -586,19 +685,18 @@ export class StageModule {
               <button type="button" class="jf-chip tabular" data-anchor-midi="72">C5</button>
             </div>
 
-            <!-- 全球钢琴手零语言门槛切换器：双排 88 键 vs 单排 1:1 等比例缩放 + 半屏快捷 -->
             <div class="mode-seg" role="group" aria-label="Keyboard layout mode">
-              <button type="button" class="mode-seg__btn" data-kb-mode="dual88" title="Dual-Tier Full 88 Keys / 双排全 88 键">
+              <button type="button" class="mode-seg__btn" data-kb-mode="dual88" title="双排 88 键" data-i18n-title="dockModeDual">
                 ${ICON_DUAL_88}
                 <span class="tabular">88</span>
               </button>
-              <button type="button" class="mode-seg__btn is-active" data-kb-mode="zoom" title="Proportional Zoom Keyboard / 等比例大键">
+              <button type="button" class="mode-seg__btn is-active" data-kb-mode="zoom" title="等比大键" data-i18n-title="dockModeZoom">
                 ${ICON_ZOOM_1TO1}
                 <span class="tabular">1:1</span>
               </button>
             </div>
 
-            <button type="button" class="jf-chip jf-chip--icon" id="stage-halfscreen-btn" title="50% Height / 半屏大键">
+            <button type="button" class="jf-chip jf-chip--icon" id="stage-halfscreen-btn" title="半屏键盘" data-i18n-title="stageHalfTitle">
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5">
                 <path d="M8 2v12M5 5l3-3 3 3M5 11l3 3 3-3"/>
               </svg>
@@ -617,10 +715,14 @@ export class StageModule {
   }
 
   _bindEvents() {
+    bindMetronome(this.root.querySelector("#stage-metronome"), this.controller, this.clock, this._t, () => {
+      this._staffDirty = true;
+      this._queueStageFrame();
+    });
     const jukeDlg = this.root.querySelector("#stage-jukebox-dialog");
     const jukeBtn = this.root.querySelector("#stage-jukebox-btn");
     const jukeLabel = this.root.querySelector("#stage-jukebox-label");
-    bindJukebox(jukeDlg, jukeBtn, this.midi, this.controller);
+    bindJukebox(jukeDlg, jukeBtn, this.midi, this.controller, this.notify, this.i18n);
 
     const midiLoadBtn = this.root.querySelector("#stage-midi-load-btn");
     const midiFileInput = this.root.querySelector("#stage-midi-file-input");
@@ -636,13 +738,13 @@ export class StageModule {
         jukeDlg.close();
         this.midi.playParsedMidi(parsed, f.name.replace(/\.midi?$/i, ""));
       } catch (err) {
-        this.notify?.(`MIDI 解析失败：${err.message}`, "error");
+        this.notify?.(this._t("toastMidiError", { msg: err.message }), "error");
       }
     });
 
     this.midi.on("demoState", ({ playing }) => {
       jukeBtn.classList.toggle("is-active", playing);
-      if (jukeLabel) jukeLabel.textContent = playing ? "Playing" : "Demo";
+      if (jukeLabel) jukeLabel.textContent = playing ? this._t("playingLabel") : this._t("demoLabel");
     });
 
     const transportControls = this.root.querySelector("#stage-transport-controls");
@@ -650,6 +752,7 @@ export class StageModule {
     const transportSeek = this.root.querySelector("#stage-transport-seek");
     const transportTempo = this.root.querySelector("#stage-transport-tempo");
     let playbackState = "stopped";
+    this._playbackState = playbackState;
     let seeking = false;
     transportPause.addEventListener("click", () => {
       if (playbackState === "playing") this.midi.pausePlayback();
@@ -669,6 +772,7 @@ export class StageModule {
     });
     this.midi.on("transport:state", ({ state, source, durationMs, positionMs, tempo }) => {
       playbackState = state;
+      this._playbackState = state;
       const playing = state === "playing";
       this._isReplaying = source === "replay" && playing;
       const replayBtn = this.root.querySelector("#stage-replay-btn");
@@ -676,7 +780,7 @@ export class StageModule {
       replayBtn.classList.toggle("is-active", this._isReplaying);
       this._syncCaptureBar();
       transportControls.hidden = !playing && state !== "paused";
-      transportPause.textContent = playing ? "暂停" : "继续";
+      transportPause.textContent = playing ? this._t("transportPause") : this._t("transportResume");
       transportSeek.max = String(Math.round(durationMs));
       transportSeek.value = String(Math.round(positionMs));
       transportTempo.value = String(tempo);
@@ -873,8 +977,8 @@ export class StageModule {
     this.root.querySelector("#stage-replay-btn").addEventListener("click", () => this._toggleReplay());
     this.root.querySelector("#stage-export-midi").addEventListener("click", () => {
       try {
-        const fn = exportMidiFile(this.rawMidiLog, "Jellyfish Studio Live");
-        this.notify?.(`已导出 MIDI：${fn}`);
+        const fn = exportMidiFile(this.rawMidiLog, "Jellyfish Studio Live", this.clock);
+        this.notify?.(this._t("toastExportMid", { fn }));
       } catch (err) {
         this.notify?.(err.message, "error");
       }
@@ -883,10 +987,14 @@ export class StageModule {
       const btn = this.root.querySelector("#stage-export-pdf");
       btn.disabled = true;
       try {
-        const fn = await exportScorePdfFile(this.phraseHistory, { tuningA4: this.controller.tuningA4 });
-        this.notify?.(`已导出高清乐谱 PDF：${fn}`);
+        const score = transcribe(this.phraseHistory, this.clock, this.captureOffset);
+        const fn = await exportScorePdfFile(score.events, {
+          tuningA4: this.controller.tuningA4, bpm: this.clock.bpm,
+          keySig: score.keySig, signature: score.signature,
+        });
+        this.notify?.(this._t("toastExportPdf", { fn }));
       } catch (err) {
-        this.notify?.(`PDF 导出失败：${err.message}`, "error");
+        this.notify?.(this._t("toastExportPdfError", { msg: err.message }), "error");
       } finally {
         btn.disabled = this.phraseHistory.length === 0;
       }
@@ -1015,7 +1123,7 @@ export class StageModule {
 
   async _openLocalPdf(file, title = "") {
     if (!window.pdfjsLib) {
-      this.notify?.("PDF 引擎尚未加载", "error");
+      this.notify?.(this._t("toastPdfEngineMissing"), "error");
       return;
     }
     // Pass bytes instead of keeping a Blob URL alive for each library entry.
@@ -1045,7 +1153,7 @@ export class StageModule {
       this.root.querySelector("#stage-score-canvas-pair").hidden = false;
       await this._renderPdfPages();
     } catch (err) {
-      if (generation === this._pdfLoadGen) this.notify?.(`PDF 加载失败：${err.message}`, "error");
+      if (generation === this._pdfLoadGen) this.notify?.(this._t("toastPdfError", { msg: err.message }), "error");
     }
   }
 
@@ -1147,27 +1255,26 @@ export class StageModule {
     }
   }
 
-  _midiToStaffNote(midi) {
-    const spec = PC_STAFF_SPEC[midi % 12];
-    const octave = Math.floor(midi / 12) - 1;
-    const clef = midi < 60 ? "bass" : "treble";
-    return { letter: spec.letter, octave, accidental: spec.acc, clef, midi };
-  }
-
   _recordPlayedNoteOn(midi, velocity, now) {
     if (this._isReplaying) return;
     this.rawMidiLog.push({ t: now, type: "noteon", midi, velocity });
     if (this.rawMidiLog.length > 4000) this.rawMidiLog.shift();
 
-    // 80ms 内同时按下的多个音自动归并到同一和弦拍，构成清晰的连续乐谱流
-    const noteObj = this._midiToStaffNote(midi);
+    // Preserve distinct fast subdivisions while allowing a rolled attack at lower tempi.
+    if (!this.phraseHistory.length) this.captureOffset = this.controller.measureOffset(now);
+    const noteObj = { midi };
+    this.heldNotes.set(midi, noteObj);
     const last = this.phraseHistory[this.phraseHistory.length - 1];
-    if (last && now - last.t <= 80 && !last.notes.some((n) => n.midi === midi)) {
+    const chordWindow = Math.min(80, 7500 / this.clock.bpm);
+    if (last && now - last.t <= chordWindow && !last.notes.some((n) => n.midi === midi)) {
       last.notes.push(noteObj);
       last.notes.sort((a, b) => a.midi - b.midi);
     } else {
       this.phraseHistory.push({ t: now, notes: [noteObj] });
-      if (this.phraseHistory.length > 400) this.phraseHistory.shift();
+      if (this.phraseHistory.length > 400) {
+        const removed = this.phraseHistory.shift();
+        this.captureOffset += this.phraseHistory[0].t - removed.t;
+      }
     }
     this._captureDirty = true;
     this._staffDirty = true;
@@ -1176,6 +1283,12 @@ export class StageModule {
   _recordPlayedNoteOff(midi, time) {
     if (this._isReplaying || this.rawMidiLog.length === 0) return;
     this.rawMidiLog.push({ t: time, type: "noteoff", midi });
+    const note = this.heldNotes.get(midi);
+    if (note) {
+      note.end = time;
+      this.heldNotes.delete(midi);
+      this._staffDirty = true;
+    }
   }
 
   _recordPedal(down, time) {
@@ -1188,7 +1301,9 @@ export class StageModule {
     const has = this.phraseHistory.length > 0;
     if (cntEl) {
       const noteSum = this.phraseHistory.reduce((acc, ev) => acc + ev.notes.length, 0);
-      cntEl.textContent = has ? `${this.phraseHistory.length} beats · ${noteSum} notes` : "0 notes";
+      cntEl.textContent = has
+        ? this._t("stageNotesCount", { groups: this.phraseHistory.length, notes: noteSum })
+        : this._t("stageNotesEmpty");
     }
     const replayBtn = this.root.querySelector("#stage-replay-btn");
     const midBtn = this.root.querySelector("#stage-export-midi");
@@ -1204,6 +1319,7 @@ export class StageModule {
     this.stopReplay();
     this.rawMidiLog = [];
     this.phraseHistory = [];
+    this.heldNotes.clear();
     this._syncCaptureBar();
     this._staffDirty = true;
     this._queueStageFrame();
@@ -1371,17 +1487,19 @@ export class StageModule {
     const mount = this.root.querySelector("#stage-staff-mount");
     if (!mount) return;
     const windowSize = 10;
-    const slice = this.phraseHistory.slice(-windowSize);
+    const score = transcribe(this.phraseHistory, this.clock, this.captureOffset);
+    const slice = score.events.slice(-windowSize);
     const events = slice.map((ev, idx) => ({
-      notes: ev.notes,
+      ...ev,
       state: idx === slice.length - 1 ? "active" : "pending",
     }));
     renderStaffSvg(mount, {
       clef: "grand",
-      keySig: "C",
+      label: this._t("stageStaffTitle"),
+      keySig: score.keySig,
+      signature: score.signature,
       width: 780,
       fixedSlots: windowSize,
-      barEvery: 4,
       events,
       showGuideHints: false,
     });

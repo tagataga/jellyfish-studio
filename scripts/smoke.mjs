@@ -94,7 +94,9 @@ try {
     url = `http://127.0.0.1:${server.address().port}/`;
   }
   browser = await browserType.launch(launchOptions);
-  const page = await browser.newPage(options.device ? devices["iPhone 13"] : { viewport: desktop, hasTouch: true });
+  const page = await browser.newPage(options.device
+    ? { ...devices["iPhone 13"], locale: "zh-CN" }
+    : { viewport: desktop, hasTouch: true, locale: "zh-CN" });
   const hasWebAudio = await page.evaluate(() =>
     Boolean(window.AudioContext || window.webkitAudioContext) && Boolean(window.AudioScheduledSourceNode)
   );
@@ -198,6 +200,24 @@ try {
   });
   await check("S1.single", () => checkKeyboard("zoom"));
   await check("S1.dual", () => checkKeyboard("dual88"));
+  await check("S1.leftBlackWhiteNotation", async () => {
+    await click("#stage-clear-history");
+    await pointer(key(61), "pointerdown", 0.99, 0.5);
+    await active(61, "1");
+    await active(62, "1");
+    const heads = page.locator(".staff-event--active .staff-notehead");
+    await heads.nth(1).waitFor();
+    const [a, b] = await heads.evaluateAll(nodes => nodes.map(n => {
+      const { x, y, width } = n.getBBox();
+      return { x, y, width };
+    }));
+    assert.ok(Math.abs(a.x - b.x) >= a.width);
+    assert.equal(Math.abs(a.y - b.y), 7.5);
+    assert.equal(await page.locator(".staff-accidental--note").textContent(), "♯");
+    await pointer(key(61), "pointerup");
+    await active(61, "0");
+    await active(62, "0");
+  });
   await check("S1.splitGlissVelocity", async () => {
     await pointer(key(60), "pointerdown", 0.95);
     await active(60, "1");
@@ -349,6 +369,67 @@ try {
       if (await page.locator("#dock-stop-demo").isVisible()) await click("#dock-stop-demo");
     }
   });
+  await check("S3.repertoirePack", async () => {
+    const midiB64 = (await readFile(demoFile)).toString("base64");
+    const packPayload = JSON.stringify({
+      format: "jellyfish-repertoire-pack",
+      version: 1,
+      packId: "smoke_family",
+      packName: "私藏 <b>包",
+      tracks: [
+        {
+          key: "song_a",
+          name: "私藏曲 A",
+          composer: "Family",
+          composerId: "smoke_family_c",
+          styleLabel: "私藏包",
+          form: "character",
+          moods: ["诗意", "温柔"],
+          midiBase64: midiB64,
+        },
+        {
+          key: "song_b",
+          name: "私藏曲 B",
+          composer: "Family",
+          composerId: "smoke_family_c",
+          styleLabel: "私藏包",
+          form: "character",
+          moods: ["温柔", "追忆"],
+          midiBase64: midiB64,
+        },
+      ],
+    });
+    await click("#stage-jukebox-btn");
+    try {
+      const before = await countStarts();
+      await page.locator("#stage-pack-import-input").setInputFiles({
+        name: "smoke_family.jfpack.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(packPayload, "utf8"),
+      });
+      const packFilter = page.locator('.jukebox-filter[data-filter="pack:smoke_family"]');
+      await packFilter.waitFor();
+      assert.equal(await packFilter.textContent(), "私藏 <b>包");
+      assert.equal(await packFilter.getAttribute("aria-pressed"), "true");
+      assert.equal(await page.locator(".jukebox-item").count(), 2);
+      await click('[data-similar-toggle="pack:smoke_family:song_a"]');
+      assert.equal(await page.locator(".jukebox-sim-play").first().getAttribute("data-demo-key"), "pack:smoke_family:song_b");
+      await click('.jukebox-item[data-demo-key="pack:smoke_family:song_a"]');
+      await page.locator("#stage-jukebox-dialog").waitFor({ state: "hidden" });
+      await expectSound(before);
+      await click("#dock-stop-demo");
+      await page.locator("#dock-stop-demo").waitFor({ state: "hidden" });
+      await click("#stage-jukebox-btn");
+      await packFilter.waitFor();
+      await click('.jukebox-filter[data-filter="pack:smoke_family"]');
+      await click('[data-pack-remove="smoke_family"]');
+      await packFilter.waitFor({ state: "detached" });
+      assert.equal(await page.locator(".jukebox-item").count(), 13);
+    } finally {
+      if (await page.locator("#stage-jukebox-dialog").isVisible()) await click("#stage-jukebox-close");
+      if (await page.locator("#dock-stop-demo").isVisible()) await click("#dock-stop-demo");
+    }
+  });
   await check("S4.localMidi", async () => {
     const before = await countStarts();
     await click("#stage-jukebox-btn");
@@ -402,6 +483,92 @@ try {
     const [download] = await Promise.all([page.waitForEvent("download"), click("#stage-export-pdf")]);
     assert.match(download.suggestedFilename(), /\.pdf$/);
     assert.equal(await download.failure(), null);
+  });
+  await check("S6.staffBoundsAndRhythm", async () => {
+    const result = await page.evaluate(async () => {
+      const { renderStaffSvg } = await import("./js/ui/staff-svg.js");
+      const { transcribe } = await import("./js/core/notation.js");
+      const mount = document.createElement("div");
+      mount.className = "stage-staff-mount";
+      document.body.append(mount);
+      const options = { bpm: 120, key: "C", meter: "4/4" };
+      const all = Array.from({ length: 88 }, (_, i) => i + 21);
+      const errors = [];
+      try {
+        for (const keys of [...all.map(n => [n]), [21,108], [72,108], [60,61,62], all]) {
+          const score = transcribe([{ t: 0, notes: keys.map(midi => ({ midi, end: 125 })) }], options);
+          score.events[0].state = "active";
+          renderStaffSvg(mount, { ...score, clef: "grand" });
+          const svg = mount.firstChild;
+          const v = svg.viewBox.baseVal;
+          const b = svg.getBBox();
+          if (b.y <= v.y || b.y + b.height >= v.y + v.height || b.x <= v.x || b.x + b.width >= v.width ||
+              svg.querySelectorAll(".staff-notehead").length !== keys.length) errors.push(keys);
+        }
+        const phrase = [96, 97, 108].map((midi, i) =>
+          ({ t: 500 * i, notes: [{ midi, end: 500 * i + (i === 2 ? 1500 : 500) }] }));
+        renderStaffSvg(mount, { ...transcribe(phrase, options), clef: "grand" });
+        return { errors, labels: [...mount.querySelectorAll(".staff-ottava")].map(el => el.textContent),
+          tied: !!mount.querySelector(".staff-tie"), hollow: !!mount.querySelector(".staff-hollow") };
+      } finally {
+        mount.remove();
+      }
+    });
+    assert.deepEqual(result, { errors: [], labels: ["8va", "15ma"], tied: true, hollow: true });
+  });
+  await check("S6.metronomeLevels", async () => {
+    const [silent, weak, secondary, strong] = await page.evaluate(async () => {
+      const { BeatClock } = await import("./js/core/metronome.js");
+      const ctx = new OfflineAudioContext(1, 4 * 4410, 44100);
+      for (const [i, accent] of [2, 0, 1, 2].entries()) {
+        const clock = new BeatClock(ctx, ctx.destination, () => {});
+        clock.configure({ bpm: 120, meter: "4/4", volume: i ? 100 : 0 });
+        clock.click(i / 10, accent);
+      }
+      const samples = (await ctx.startRendering()).getChannelData(0);
+      return [0, 1, 2, 3].map(i => Math.max(...samples.slice(i * 4410, (i + 1) * 4410)));
+    });
+    assert.equal(silent, 0);
+    assert.ok(weak > 0 && weak < secondary && secondary < strong && strong < 1);
+  });
+  await check("S6.metronomeIsolation", async () => {
+    await click("#stage-clear-history");
+    await page.locator(".staff-notehead").first().waitFor({ state: "detached" });
+    await click("#stage-metronome");
+    const dialog = page.locator(".metro-dialog");
+    try {
+      await page.fill("#metro-bpm", "96");
+      await page.fill("#metro-meter", "5/7");
+      assert.equal(await page.locator("#metro-meter:invalid").count(), 1);
+      await page.fill("#metro-meter", "2+2+3/8");
+      await page.selectOption("#metro-key", "Bb");
+      await page.locator("#metro-volume").press("Home");
+      assert.equal(await dialog.locator("output").textContent(), "0%");
+      const before = await countStarts();
+      await click("#metro-toggle");
+      await expectSound(before);
+      await page.locator("#stage-metronome[data-beat]").waitFor({ state: "attached" });
+      assert.equal(await page.locator("#stage-export-midi").isDisabled(), true);
+      assert.equal(await page.locator("#stage-export-pdf").isDisabled(), true);
+      assert.equal(await page.locator(".staff-notehead").count(), 0);
+      assert.equal(await page.locator(".staff-accidental--key").first().textContent(), "♭♭");
+      assert.equal(await page.locator(".staff-meter").first().textContent(), "7");
+      await click("#metro-toggle");
+      await page.fill("#metro-bpm", "120");
+      await page.fill("#metro-meter", "4/4");
+      await page.selectOption("#metro-key", "auto");
+    } finally {
+      await dialog.locator(".icon-close").click();
+      await dialog.waitFor({ state: "detached" });
+    }
+    assert.equal(await page.locator("#stage-metronome.is-active").count(), 0);
+    await click("#stage-metronome");
+    await click("#metro-toggle");
+    await dialog.locator(".icon-close").click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(await page.locator("#stage-metronome.is-active").count(), 1);
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    assert.equal(await page.locator("#stage-metronome.is-active").count(), 0);
   });
   await check("S7.tuningSpace", async () => {
     for (const text of ["442 Hz", "440 Hz"]) {
@@ -842,7 +1009,9 @@ try {
     }
   });
   await check("T11.offlineReload", async () => {
-    const fresh = await browser.newContext(options.device ? devices["iPhone 13"] : { viewport: desktop });
+    const fresh = await browser.newContext(options.device
+      ? { ...devices["iPhone 13"], locale: "zh-CN" }
+      : { viewport: desktop, locale: "zh-CN" });
     try {
       const tab = await fresh.newPage();
       const warmup = new URL("./__pwa-smoke-probe", url).href;
@@ -906,6 +1075,42 @@ try {
       await tab.waitForFunction(n => window.offlineSampleStarts > n, starts);
     } finally {
       await fresh.close();
+    }
+  });
+  await check("S10.i18n", async () => {
+    const jaCtx = await browser.newContext({ viewport: desktop, locale: "ja-JP" });
+    try {
+      const jaPage = await jaCtx.newPage();
+      await jaPage.goto(url);
+      assert.equal(await jaPage.evaluate(() => document.documentElement.lang), "ja");
+      assert.equal(await jaPage.locator("#open-settings-btn").textContent(), "設定");
+      await jaPage.locator("#audio-enter").click();
+      await jaPage.locator("#stage-jukebox-btn").click();
+      assert.equal(
+        await jaPage.locator('.jukebox-item[data-demo-key="ravel_pavane"]').textContent(),
+        "ラヴェル · 亡き王女のためのパヴァーヌ"
+      );
+      await jaPage.locator("#stage-jukebox-close").click();
+    } finally {
+      await jaCtx.close();
+    }
+
+    const enCtx = await browser.newContext({ viewport: desktop, locale: "en-US" });
+    try {
+      const enPage = await enCtx.newPage();
+      await enPage.goto(url);
+      assert.equal(await enPage.evaluate(() => document.documentElement.lang), "en");
+      assert.equal(await enPage.locator("#open-settings-btn").textContent(), "Settings");
+      await enPage.locator("#audio-enter").click();
+      await enPage.locator("#open-settings-btn").click();
+      await enPage.locator("#settings-lang").selectOption("ja");
+      assert.equal(await enPage.evaluate(() => document.documentElement.lang), "ja");
+      assert.equal(await enPage.locator("#settings-title").textContent(), "設定");
+      await enPage.reload();
+      assert.equal(await enPage.evaluate(() => document.documentElement.lang), "ja");
+      assert.equal(await enPage.locator("#open-settings-btn").textContent(), "設定");
+    } finally {
+      await enCtx.close();
     }
   });
   await check("S9.consoleNetwork", async () => {

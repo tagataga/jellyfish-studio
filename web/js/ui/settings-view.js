@@ -1,12 +1,20 @@
-export function bindSettings(dialog, prefs) {
-  const toggles = [...dialog.querySelectorAll("input[data-pref]")];
+export function bindSettings(dialog, prefs, i18n) {
+  const controls = [...dialog.querySelectorAll("[data-pref]")];
   document.getElementById("open-settings-btn").addEventListener("click", () => dialog.showModal());
   const apply = state => {
-    for (const toggle of toggles) toggle.checked = state[toggle.dataset.pref];
+    for (const control of controls) {
+      const prefKey = control.dataset.pref;
+      const value = prefKey === "lang" ? (state.lang ?? i18n?.getLang()) : state[prefKey];
+      if (control.type === "checkbox") control.checked = Boolean(value);
+      else if (value !== undefined) control.value = String(value);
+    }
   };
-  for (const toggle of toggles) toggle.addEventListener("change", () => {
-    prefs.set({ [toggle.dataset.pref]: toggle.checked });
-  });
+  for (const control of controls) {
+    control.addEventListener("change", () => {
+      const value = control.type === "checkbox" ? control.checked : control.value;
+      prefs.set({ [control.dataset.pref]: value });
+    });
+  }
   apply(prefs.get());
   prefs.subscribe(apply);
 }

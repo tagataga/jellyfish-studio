@@ -12,15 +12,15 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=2" />
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=2" />
-  <title>Jellyfish Studio · 88 键钢琴演奏台</title>
-  <meta name="description" content="88 键钢琴演奏台，支持 MIDI、PDF 乐谱和离线演奏。" />
+  <title>Jellyfish Studio · 88 键施坦威演奏台</title>
+  <meta name="description" content="88 键施坦威钢琴演奏台，支持 MIDI、PDF 乐谱与离线演奏。" />
   <link rel="stylesheet" href="css/studio.css" />
 </head>
 <body class="view-is-stage">
   <dialog class="studio-dialog" id="audio-entry" aria-labelledby="audio-enter" aria-describedby="audio-entry-hint">
     <div class="dialog-form">
-      <button class="btn" type="button" id="audio-enter" autofocus>轻触进入演奏台</button>
-      <p id="audio-entry-hint">iPhone / iPad 如无声，请检查静音开关。</p>
+      <button class="btn" type="button" id="audio-enter" data-i18n="audioEnter" autofocus>轻触进入演奏台</button>
+      <p id="audio-entry-hint" data-i18n="audioEntryHint">iPhone / iPad 如无声，请检查静音开关。</p>
     </div>
   </dialog>
   <!-- 全站深海未来感一笔画水母氛围背景层（极克制低透明度，绝不抢眼） -->
@@ -42,8 +42,8 @@
       </div>
 
       <div class="topbar__right">
-        <span class="midi-status" id="midi-status-text">正在探测 MIDI...</span>
-        <button type="button" class="btn btn-subtle btn-sm" id="open-settings-btn">设置</button>
+        <span class="midi-status" id="midi-status-text" data-i18n="midiChecking">探测 MIDI…</span>
+        <button type="button" class="btn btn-subtle btn-sm" id="open-settings-btn" data-i18n="settings">设置</button>
       </div>
     </div>
   </header>
@@ -52,26 +52,26 @@
     <div id="view-stage" data-view-panel="stage"></div>
   </main>
 
-  <section class="piano-dock" id="piano-dock" aria-label="88 键等比例施坦威钢琴">
+  <section class="piano-dock" id="piano-dock" aria-label="88 键施坦威钢琴" data-i18n-aria="dockAria">
     <div class="piano-dock__bar">
       <div class="dock-left">
-        <strong class="dock-note tabular" id="dock-note-readout">88 键施坦威就绪</strong>
+        <strong class="dock-note tabular" id="dock-note-readout" data-i18n="dockReady">88 键就绪</strong>
         <span class="dock-pedal" id="dock-pedal-readout">Ped. ○</span>
       </div>
 
       <div class="dock-controls">
         <label class="dock-select-wrap">
-          <span>音色</span>
+          <span data-i18n="dockVoice">音色</span>
           <select id="dock-audio-profile" class="field-input field-input--xs">
-            <option value="steinway_grand">施坦威三角琴（88键实录）</option>
-            <option value="grand_warm">温润三角琴（合成）</option>
-            <option value="upright_intimate">柔和立式琴房（合成）</option>
-            <option value="bright_concert">明亮音乐厅（合成）</option>
+            <option value="steinway_grand" data-i18n="voiceSteinway">施坦威实录</option>
+            <option value="grand_warm" data-i18n="voiceWarm">温润三角琴</option>
+            <option value="upright_intimate" data-i18n="voiceUpright">立式琴房</option>
+            <option value="bright_concert" data-i18n="voiceBright">明亮音乐厅</option>
           </select>
         </label>
 
         <div class="mode-seg mode-seg--dock" id="dock-mode-seg" role="group" aria-label="88-key dual vs 1:1 zoom">
-          <button type="button" class="mode-seg__btn" data-dock-kb-mode="dual88" title="Dual-Tier 88 Keys / 双排全 88 键">
+          <button type="button" class="mode-seg__btn" data-dock-kb-mode="dual88" title="双排 88 键" data-i18n-title="dockModeDual">
             <svg viewBox="0 0 24 16" width="18" height="12" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
               <rect x="1" y="1" width="22" height="6" rx="1"/>
               <path d="M4.5 1v3.6M7.5 1v3.6M11.5 1v3.6M14.5 1v3.6M17.5 1v3.6M20 1v3.6" stroke-width="1.4"/>
@@ -80,7 +80,7 @@
             </svg>
             <span class="tabular">88</span>
           </button>
-          <button type="button" class="mode-seg__btn is-active" data-dock-kb-mode="zoom" title="Proportional Zoom / 等比例大键">
+          <button type="button" class="mode-seg__btn is-active" data-dock-kb-mode="zoom" title="等比大键" data-i18n-title="dockModeZoom">
             <svg viewBox="0 0 24 16" width="18" height="12" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
               <rect x="1" y="1.5" width="22" height="13" rx="1.4"/>
               <path d="M8.3 1.5v13M15.7 1.5v13"/>
@@ -91,37 +91,37 @@
           </button>
         </div>
 
-        <div class="dock-zoom-group" title="等比例缩放键盘（锁定真琴键长宽比，最高达横屏一半）">
-          <button type="button" class="btn btn-subtle btn-xs" id="dock-zoom-minus" aria-label="缩小键盘">−</button>
-          <input type="range" id="dock-zoom-slider" min="0" max="100" step="1" value="68" aria-label="等比例键盘缩放" />
-          <button type="button" class="btn btn-subtle btn-xs" id="dock-zoom-plus" aria-label="放大键盘">+</button>
-          <span class="dock-zoom-label tabular" id="dock-zoom-readout">等比</span>
+        <div class="dock-zoom-group" title="键盘缩放" data-i18n-title="dockZoomGroup">
+          <button type="button" class="btn btn-subtle btn-xs" id="dock-zoom-minus" aria-label="缩小键盘" data-i18n-aria="dockZoomOut">−</button>
+          <input type="range" id="dock-zoom-slider" min="0" max="100" step="1" value="68" aria-label="键盘缩放" data-i18n-aria="dockZoomLabel" />
+          <button type="button" class="btn btn-subtle btn-xs" id="dock-zoom-plus" aria-label="放大键盘" data-i18n-aria="dockZoomIn">+</button>
+          <span class="dock-zoom-label tabular" id="dock-zoom-readout">1:1</span>
         </div>
 
         <div class="dock-octave-group">
-          <button type="button" class="btn btn-subtle btn-xs" id="dock-oct-minus" title="电脑键盘降八度（[）">−8</button>
+          <button type="button" class="btn btn-subtle btn-xs" id="dock-oct-minus" title="降八度（[）" data-i18n-title="dockOctDown">−8</button>
           <span class="tabular dock-oct-label" id="dock-oct-readout">C3–E5</span>
-          <button type="button" class="btn btn-subtle btn-xs" id="dock-oct-plus" title="电脑键盘升八度（]）">+8</button>
+          <button type="button" class="btn btn-subtle btn-xs" id="dock-oct-plus" title="升八度（]）" data-i18n-title="dockOctUp">+8</button>
         </div>
 
         <label class="toggle-inline">
           <input type="checkbox" id="dock-keyhints-toggle" />
-          <span>键位</span>
+          <span data-i18n="dockKeyHints">键位</span>
         </label>
 
         <label class="dock-vol-wrap">
-          <span>音量</span>
+          <span data-i18n="dockVolume">音量</span>
           <input type="range" id="dock-volume" min="0" max="1" step="0.02" value="0.82" />
         </label>
 
-        <button type="button" class="btn btn-subtle btn-xs" id="dock-stop-demo" hidden>停止示范</button>
-        <button type="button" class="link-btn" id="dock-collapse-btn">收起</button>
+        <button type="button" class="btn btn-subtle btn-xs" id="dock-stop-demo" data-i18n="dockStopDemo" hidden>停止</button>
+        <button type="button" class="link-btn" id="dock-collapse-btn" data-i18n="dockCollapse">收起</button>
       </div>
     </div>
 
     <!-- 88 键极简缩略导览条：手指滑动快速切换音区，与弹琴区物理分离 -->
     <div class="piano-minimap-row">
-      <div class="piano-minimap" id="piano-minimap" aria-label="88 键音区全景导览条"></div>
+      <div class="piano-minimap" id="piano-minimap" aria-label="88 键音区导览条" data-i18n-aria="minimapAria"></div>
     </div>
 
     <div class="piano-scroller">
@@ -129,26 +129,29 @@
     </div>
   </section>
 
-  <dialog class="studio-dialog" id="settings-dialog" aria-labelledby="settings-title">
+  <dialog class="studio-dialog" id="settings-dialog" closedby="any" aria-labelledby="settings-title">
     <form method="dialog" id="settings-form" class="dialog-form">
       <div class="dialog-head">
-        <h3 id="settings-title">设置 / 关于 Jellyfish Studio</h3>
-        <button type="submit" class="icon-close" data-close-dialog aria-label="关闭">×</button>
+        <h3 id="settings-title" data-i18n="settingsTitle">设置</h3>
+        <button type="submit" class="icon-close" data-close-dialog aria-label="关闭" data-i18n-aria="close">×</button>
       </div>
+      <label class="settings-lang" data-i18n-label="languageLabel">界面语言 <select id="settings-lang" class="field-input field-input--xs" data-pref="lang">
+          <option value="zh">简体中文</option>
+          <option value="ja">日本語</option>
+          <option value="en">English</option>
+        </select></label>
       <fieldset class="settings-preferences">
-        <legend>演奏手感</legend>
-        <label><input type="checkbox" data-pref="glissando"> 滑奏</label>
-        <label><input type="checkbox" data-pref="leverVelocity"> 杠杆力度</label>
-        <label><input type="checkbox" data-pref="splitKey"> 一指双键</label>
-        <label><input type="checkbox" data-pref="gestureLock"> 防误触手势锁</label>
-        <label><input type="checkbox" data-pref="velocityHints"> 显示力度区提示</label>
+        <legend data-i18n="touchLegend">手感</legend>
+        <label data-i18n-label="prefGlissando"><input type="checkbox" data-pref="glissando"> 滑奏</label>
+        <label data-i18n-label="prefLeverVelocity"><input type="checkbox" data-pref="leverVelocity"> 力度感应</label>
+        <label data-i18n-label="prefSplitKey"><input type="checkbox" data-pref="splitKey"> 一指双键</label>
+        <label data-i18n-label="prefGestureLock"><input type="checkbox" data-pref="gestureLock"> 防误触锁</label>
+        <label data-i18n-label="prefVelocityHints"><input type="checkbox" data-pref="velocityHints"> 力度提示</label>
       </fieldset>
-      <p id="settings-midi-status" role="status">MIDI 未连接</p>
-      <div class="dialog-note">
-        <p>Steinway B 采样来自 University of Iowa Musical Instrument Samples（Iowa MIS）。</p>
-        <p>示范 MIDI 来自 ASAP Dataset（CC BY-NC-SA 4.0）。本站非商业使用。</p>
-        <p>PDF 阅读由 PDF.js 提供（Apache-2.0）；Jellyfish Studio 代码采用 MIT 许可。</p>
-      </div>
+      <p id="settings-midi-status" role="status" data-i18n="midiDisconnected">MIDI 未连接</p>
+      <p class="dialog-note" data-i18n="creditAll">Steinway B 采样：University of Iowa（Iowa MIS）
+示范 MIDI：ASAP Dataset（CC BY-NC-SA 4.0，非商业用途）
+PDF 阅读：PDF.js（Apache-2.0） · 代码：MIT</p>
     </form>
   </dialog>
 

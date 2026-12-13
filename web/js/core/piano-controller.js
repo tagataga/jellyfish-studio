@@ -1,5 +1,6 @@
 import { PEDAL_ZONES, VELOCITY_TIERS } from "./audio-engine.js";
 import { EventBus } from "./event-bus.js";
+import { BeatClock } from "./metronome.js";
 
 function isMomentary(source) {
   return source.startsWith("touch:") || source.startsWith("kbd:") || source === "ui-pedal";
@@ -160,7 +161,31 @@ export class PianoController extends EventBus {
     this._applyPlaybackPedalPlan();
   }
 
+  setMetronome(settings) {
+    if (settings) {
+      if (this.beatClock) {
+        this.beatClock.configure(settings);
+        return;
+      }
+      const ctx = this.ensureRunning();
+      this.beatClock = new BeatClock(ctx, this.audio.masterGain,
+        accent => this.emit("metronome:beat", accent));
+      this.beatClock.configure(settings);
+      this.beatClock.start();
+    } else {
+      if (!this.beatClock) return;
+      this.beatClock.stop();
+      this.beatClock = null;
+    }
+    this.emit("metronome:state", Boolean(settings));
+  }
+
+  measureOffset(time) {
+    return this.beatClock?.measureOffset(time) ?? 0;
+  }
+
   panic() {
+    this.setMetronome(null);
     this.pauseTransport();
     for (const [midi, sources] of this.notes) {
       for (const source of sources.keys()) {

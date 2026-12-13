@@ -14,6 +14,7 @@ export class MidiBridge extends MidiInput {
     this.demoPlayingKey = null;
     this._playback = null;
     this._demoCache = new Map();
+    this._externalCatalog = null;
     this._playEpoch = 0;
     this.transport = new Transport({
       now: () => controller.playbackNow(),
@@ -51,9 +52,18 @@ export class MidiBridge extends MidiInput {
     return true;
   }
 
+  setExternalCatalog(catalog) {
+    this._externalCatalog = catalog ?? null;
+    for (const key of [...this._demoCache.keys()]) {
+      if (!Object.hasOwn(DEMO_PERFORMANCES, key)) this._demoCache.delete(key);
+    }
+  }
+
   async playDemo(demoKey) {
-    const demo = DEMO_PERFORMANCES[demoKey];
-    if (!demo?.midiUrl) return;
+    const demo = this._externalCatalog?.performances?.[demoKey] ?? DEMO_PERFORMANCES[demoKey];
+    if (!demo) return;
+    const externalBytes = demo.isExternal ? this._externalCatalog?.getMidiBytes(demoKey) : null;
+    if (!demo.midiUrl && !externalBytes) return;
     this.stopPlayback();
     this.controller.ensureRunning();
     const epoch = this._playEpoch;
@@ -63,9 +73,13 @@ export class MidiBridge extends MidiInput {
     try {
       let parsed = this._demoCache.get(demoKey);
       if (!parsed) {
-        const response = await fetch(demo.midiUrl);
-        if (!response.ok) throw new Error("HTTP " + response.status);
-        parsed = parseMidiArrayBuffer(await response.arrayBuffer());
+        if (externalBytes) {
+          parsed = parseMidiArrayBuffer(externalBytes.buffer.slice(externalBytes.byteOffset, externalBytes.byteOffset + externalBytes.byteLength));
+        } else {
+          const response = await fetch(demo.midiUrl);
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          parsed = parseMidiArrayBuffer(await response.arrayBuffer());
+        }
         this._demoCache.set(demoKey, parsed);
       }
       if (epoch !== this._playEpoch) return;

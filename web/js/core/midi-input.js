@@ -72,7 +72,7 @@ export class MidiInput {
 
   async initWebMidi() {
     if (!navigator.requestMIDIAccess) {
-      this._emitStatus("当前浏览器不支持 Web MIDI");
+      this._emitStatus("当前浏览器不支持 Web MIDI", { code: "unsupported" });
       return false;
     }
     try {
@@ -86,7 +86,7 @@ export class MidiInput {
       };
       return true;
     } catch {
-      this._emitStatus("未授予 MIDI 权限");
+      this._emitStatus("未授予 MIDI 权限", { code: "denied" });
       return false;
     }
   }
@@ -102,17 +102,18 @@ export class MidiInput {
     }
     this.connectedDevices = names;
     if (names.length > 0) {
-      this._emitStatus(`MIDI 设备：${names[0]}`);
+      this._emitStatus(`MIDI 设备：${names[0]}`, { code: "connected", device: names[0] });
     } else {
-      this._emitStatus("MIDI 未连接");
+      this._emitStatus("MIDI 未连接", { code: "disconnected" });
     }
   }
 
-  _emitStatus(message) {
+  _emitStatus(message, extra = {}) {
     this._emit("status", {
       connected: this.connectedDevices.length > 0,
       devices: [...this.connectedDevices],
       message,
+      ...extra,
     });
   }
 
@@ -131,11 +132,12 @@ export class MidiInput {
 
   setOctaveOffset(offset) {
     this.octaveOffset = Math.max(-2, Math.min(2, Number(offset) || 0));
-    this._emitStatus(
-      this.connectedDevices.length > 0
-        ? `MIDI 设备：${this.connectedDevices[0]}`
-        : `MIDI 未连接（键盘基准 C${3 + this.octaveOffset} / C${4 + this.octaveOffset}）`
-    );
+    if (this.connectedDevices.length > 0) {
+      this._emitStatus(`MIDI 设备：${this.connectedDevices[0]}`, { code: "connected", device: this.connectedDevices[0] });
+    } else {
+      const base = 3 + this.octaveOffset;
+      this._emitStatus(`MIDI 未连接（键盘基准 C${base} / C${base + 1}）`, { code: "octave", baseOctave: base });
+    }
   }
 
   getKeyboardMapByMidi() {

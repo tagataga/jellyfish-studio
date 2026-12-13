@@ -1,5 +1,5 @@
 const SCOPE = new URL(self.registration.scope);
-const SHELL_CACHE = "jf-shell-clean-pp-v3";
+const SHELL_CACHE = "jf-shell-notation-v6";
 const MEDIA_CACHE = "jf-samples-v3-iowa-clean";
 const OLD_CACHE = /^(?:jf-shell-|jf-samples-v|jellyfish-shell-v|fp30x-steinway-samples-v)/;
 const REL_ASSETS = [
@@ -13,9 +13,12 @@ const REL_ASSETS = [
   "js/core/audio-engine.js",
   "js/core/chord-detector.js",
   "js/core/demo-repertoire.js",
+  "js/core/repertoire-packs.js",
   "js/core/event-bus.js",
   "js/core/keyboard-geometry.js",
   "js/core/midi-input.js",
+  "js/core/metronome.js",
+  "js/core/notation.js",
   "js/core/piano-controller.js",
   "js/core/transport.js",
   "js/midi-bridge.js",
@@ -23,8 +26,11 @@ const REL_ASSETS = [
   "js/ui/app.js",
   "js/ui/dock-controls.js",
   "js/ui/export-utils.js",
+  "js/ui/i18n.js",
   "js/ui/keyboard-view.js",
+  "js/ui/metronome-panel.js",
   "js/ui/lifecycle.js",
+  "js/ui/pack-store.js",
   "js/ui/prefs.js",
   "js/ui/settings-view.js",
   "js/ui/staff-svg.js",

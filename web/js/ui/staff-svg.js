@@ -1,46 +1,78 @@
-/**
- * 自研高精度 SVG 五线谱渲染器
- * - 专攻识谱特训与乐句渲染：高音谱表 / 低音谱表 / 双行大谱表
- * - 精准绘制 1~3 升降调号、上下加线、临时变音记号、和弦二度错位避让、多音符乐句进度高亮
- */
+import { diatonicStep, SIGNATURES } from "../core/notation.js";
 
-const LETTER_ORDER = ["C", "D", "E", "F", "G", "A", "B"];
+// Greedy columns for seconds, unisons and larger chromatic clusters.
+export function layoutChord(list) {
+  const heads = [], signs = [];
+  function column(columns, step, gap) {
+    let i = columns.findIndex(previous => step - previous >= gap);
+    if (i < 0) i = columns.length;
+    columns[i] = step;
+    return i;
+  }
+  for (const [i, n] of list.entries()) {
+    n.xShift = column(heads, n.step, 2) * 15.6;
+    if (list[i - 1]?.step === n.step || list[i + 1]?.step === n.step) {
+      n.accidental ||= n.alter || "n";
+    }
+    if (n.accidental) {
+      n.signColumn = column(signs, n.step, 4);
+      // On the same line, order the signs left-to-right like the heads.
+      const prev = list[i - 1];
+      if (prev?.step === n.step && prev.xShift < n.xShift) {
+        [prev.signColumn, n.signColumn] = [n.signColumn, prev.signColumn];
+      }
+    }
+  }
+  return heads.length;
+}
 
-// 调号定义（贴合车尔尼 849 常见调性：C, G, D, A, F, Bb, Eb）
-export const KEY_SIGNATURES = {
-  C: { label: "C 大调（无升降）", accidentals: [], type: null },
-  G: { label: "G 大调（1 升 F#）", accidentals: ["F"], type: "#" },
-  D: { label: "D 大调（2 升 F# C#）", accidentals: ["F", "C"], type: "#" },
-  A: { label: "A 大调（3 升 F# C# G#）", accidentals: ["F", "C", "G"], type: "#" },
-  F: { label: "F 大调（1 降 Bb）", accidentals: ["B"], type: "b" },
-  Bb: { label: "Bb 大调（2 降 Bb Eb）", accidentals: ["B", "E"], type: "b" },
-  Eb: { label: "Eb 大调（3 降 Bb Eb Ab）", accidentals: ["B", "E", "A"], type: "b" },
-};
+function placeEvent(event, clefMode) {
+  const parts = { bass: [], treble: [] };
+  for (const n of event.notes) {
+    const c = clefMode === "grand" ? n.clef : clefMode;
+    parts[c].push({ ...n, step: diatonicStep(n.letter, n.octave) });
+  }
+  let left = 14, right = 16;
+  for (const notes of Object.values(parts)) {
+    notes.sort((a, b) => a.step - b.step);
+    const columns = layoutChord(notes);
+    right = Math.max(right, (columns - 1) * 15.6 + (event.dotted ? 21 : 14));
+    for (const n of notes) {
+      if (n.accidental) left = Math.max(left, 26 + n.signColumn * 15);
+    }
+  }
+  return { parts, left, right };
+}
 
-// 标准调号音位（diatonic step = octave * 7 + letterIdx）
-const SHARP_POS_TREBLE = [
-  { letter: "F", oct: 5 },
-  { letter: "C", oct: 5 },
-  { letter: "G", oct: 5 },
-];
-const SHARP_POS_BASS = [
-  { letter: "F", oct: 3 },
-  { letter: "C", oct: 3 },
-  { letter: "G", oct: 3 },
-];
-const FLAT_POS_TREBLE = [
-  { letter: "B", oct: 4 },
-  { letter: "E", oct: 5 },
-  { letter: "A", oct: 4 },
-];
-const FLAT_POS_BASS = [
-  { letter: "B", oct: 2 },
-  { letter: "E", oct: 3 },
-  { letter: "A", oct: 2 },
-];
+function restPath(value, x, y) {
+  if (value <= 2) return `M${x - 8} ${y - (value === 1 ? 15 : 7)}h16v7h-16Z`;
+  if (value === 4) return `M${x - 5} ${y - 21}l11 13 -6 10 7 10q-18 -7 -7 10q-15 -13 1 -14l-7 -8 6 -10Z`;
+  const flags = Math.log2(value / 4);
+  let d = `M${x + 6} ${y - 10}l-7 ${20 + 7 * (flags - 1)}h-2l7 -20Z`;
+  for (let i = 0; i < flags; i++) {
+    d += `M${x + 6 - i * 2} ${y - 10 + 7 * i}q-10 10 -14 3a3 3 0 1 1 6 -1q2 1 8 -2Z`;
+  }
+  return d;
+}
 
-export function diatonicStep(letter, octave) {
-  return octave * 7 + LETTER_ORDER.indexOf(letter.toUpperCase());
+function drawOctaves(svg, events, positions, top, bottom) {
+  let d = "";
+  for (const clef of ["treble", "bass"]) {
+    for (let i = 0; i < events.length; i++) {
+      const shift = events[i].shifts?.[clef];
+      if (!shift) continue;
+      const first = i;
+      const x = positions[i].x - (shift === 2 ? 16 : 12);
+      while (events[i + 1]?.shifts?.[clef] === shift) i++;
+      const end = positions[i].x + positions[i].right + 6;
+      const y = shift > 0 ? top + 12 : bottom - 12;
+      svg.appendChild(svgEl("text", { x, y: y + 4, class: "staff-ottava" },
+        shift === 2 ? "15ma" : shift === 1 ? "8va" : "8vb"));
+      const start = x + (shift === 2 ? 39 : 29);
+      if (i !== first) d += `M${start} ${y}H${end}v${shift > 0 ? 6 : -6}`;
+    }
+  }
+  if (d) svg.appendChild(svgEl("path", { class: "staff-extension", d }));
 }
 
 // 基准底线：高音谱表第一线 E4 (step 30)，低音谱表第一线 G2 (step 18)
@@ -56,42 +88,38 @@ function svgEl(tag, attrs = {}, text = "") {
   return el;
 }
 
-/**
- * 渲染五线谱到指定容器
- * @param {HTMLElement} container
- * @param {Object} spec
- * @param {'treble'|'bass'|'grand'} spec.clef
- * @param {string} spec.keySig - 'C'|'G'|'D'|'A'|'F'|'Bb'|'Eb'
- * @param {Array<Object>} spec.events - 每个事件代表一个音符或同时弹奏的和弦：
- *   { notes: [{ letter:'C', octave:4, accidental:''|'#'|'b'|'n', clef:'treble'|'bass', midi:60 }], state:'pending'|'active'|'correct'|'wrong' }
- * @param {boolean} [spec.showGuideHints=false]
- */
 export function renderStaffSvg(container, spec) {
   const clefMode = spec.clef || "treble";
-  const keySig = KEY_SIGNATURES[spec.keySig] ? spec.keySig : "C";
+  const keyInfo = SIGNATURES[spec.keySig || "C"];
   const events = spec.events || [];
   const showGuideHints = Boolean(spec.showGuideHints);
 
   const isGrand = clefMode === "grand";
   const lineGap = 15; // 两条五线谱线间距（半步 = 7.5px）
   const halfGap = lineGap / 2;
-  const width = Number(spec.width) || 620;
-  const height = isGrand ? 310 : 210;
-  const fixedSlots = Number(spec.fixedSlots) || 0;
-  const barEvery = Number(spec.barEvery) || 0;
+  const positions = events.map(ev => placeEvent(ev, clefMode));
+  const slots = Math.max(spec.fixedSlots || 0, events.length, 1);
+  const firstX = 132 + keyInfo.accidentals.length * 14 + (spec.signature ? 32 : 0);
+  const width = Math.max(spec.width || 620, firstX + 34 + slots * 56);
+  const slot = (width - firstX - 34) / slots;
+  let cursor = firstX;
+  for (const pos of positions) {
+    pos.x = cursor + Math.max(slot / 2, pos.left + 8);
+    cursor = Math.max(cursor + slot, pos.x + pos.right + 8);
+  }
+  let top = -20, bottom = isGrand ? 326 : 210;
 
   // 五线谱最底线（第一线）Y 坐标
   const trebleBottomY = isGrand ? 118 : 134;
   const bassBottomY = isGrand ? 242 : 134;
 
   const staffLeft = 44;
-  const staffRight = width - 34;
+  const staffRight = Math.max(width - 34, cursor);
 
   const svg = svgEl("svg", {
-    viewBox: `0 0 ${width} ${height}`,
     class: "staff-svg",
     role: "img",
-    "aria-label": "五线谱出题区",
+    "aria-label": spec.label || "♫",
   });
 
   const stepToY = (clef, letter, octave) => {
@@ -104,18 +132,9 @@ export function renderStaffSvg(container, spec) {
 
   // 绘制单组五条线
   const drawFiveLines = (bottomY, clefType) => {
-    for (let i = 0; i < 5; i++) {
-      const y = bottomY - i * lineGap;
-      svg.appendChild(
-        svgEl("line", {
-          x1: staffLeft,
-          y1: y,
-          x2: staffRight,
-          y2: y,
-          class: "staff-line",
-        })
-      );
-    }
+    const d = Array.from({ length: 5 }, (_, i) =>
+      `M${staffLeft} ${bottomY - i * lineGap}H${staffRight}`).join("");
+    svg.appendChild(svgEl("path", { d, class: "staff-line" }));
 
     // 辅助参考线提示（可选：高音 G4 第二线，低音 F3 第四线）
     if (showGuideHints) {
@@ -228,82 +247,45 @@ export function renderStaffSvg(container, spec) {
     drawTrebleClef(trebleBottomY);
   }
 
-  // 绘制调号
-  const keyInfo = KEY_SIGNATURES[keySig];
-  let notesStartX = staffLeft + 74;
-  if (keyInfo.accidentals.length > 0) {
-    const drawKeySigForClef = (clefType) => {
-      const positions =
-        keyInfo.type === "#"
-          ? clefType === "bass"
-            ? SHARP_POS_BASS
-            : SHARP_POS_TREBLE
-          : clefType === "bass"
-            ? FLAT_POS_BASS
-            : FLAT_POS_TREBLE;
-      const symbol = keyInfo.type === "#" ? "♯" : "♭";
-      for (let i = 0; i < keyInfo.accidentals.length; i++) {
-        const pos = positions[i];
-        const y = stepToY(clefType, pos.letter, pos.oct);
-        const x = staffLeft + 74 + i * 15;
-        svg.appendChild(
-          svgEl(
-            "text",
-            {
-              x,
-              y: y + (keyInfo.type === "#" ? 8 : 6),
-              class: "staff-accidental staff-accidental--key",
-            },
-            symbol
-          )
-        );
-      }
-    };
-    if (isGrand) {
-      drawKeySigForClef("treble");
-      drawKeySigForClef("bass");
-    } else {
-      drawKeySigForClef(clefMode);
+  const clefs = isGrand ? ["treble", "bass"] : [clefMode];
+  const sharp = keyInfo.type === "#";
+  const letters = [...keyInfo.accidentals];
+  for (const c of clefs) {
+    const base = c === "bass" ? 3 : 5;
+    if (letters.length) {
+      const octaves = sharp ? [0, 0, 0, 0, -1, 0] : [-1, 0, -1, 0, -1];
+      svg.appendChild(svgEl("text", {
+        x: letters.map((_, i) => 108 + i * 14).join(" "),
+        y: letters.map((letter, i) => stepToY(c, letter, base + octaves[i]) + 7).join(" "),
+        class: "staff-accidental staff-accidental--key",
+      }, (sharp ? "♯" : "♭").repeat(letters.length)));
     }
-    notesStartX = staffLeft + 74 + keyInfo.accidentals.length * 15 + 22;
+    if (spec.signature) {
+      const y = c === "bass" ? bassBottomY : trebleBottomY;
+      for (const [i, value] of [spec.signature.beats, spec.signature.unit].entries()) {
+        svg.appendChild(svgEl("text", { x: firstX - 25, y: y - 35 + i * 30,
+          "text-anchor": "middle", class: "staff-meter" }, String(value)));
+      }
+    }
   }
 
-  // 计算每个事件的水平位置（支持固定槽位从左到右自然落笔，满槽滚动）
-  const usableW = staffRight - notesStartX - 30;
-  const count = Math.max(1, events.length);
-  const slotTotal = fixedSlots > 1 ? Math.max(fixedSlots, count) : count;
-
+  let measures = "", ledgers = "", stems = "", flags = "", dots = "", ties = "";
   events.forEach((ev, idx) => {
-    const cx =
-      fixedSlots > 1
-        ? notesStartX + 30 + ((usableW - 44) * idx) / (slotTotal - 1)
-        : count === 1
-          ? notesStartX + usableW * 0.44
-          : notesStartX + 34 + (usableW - 68) * (idx / (count - 1));
-
-    // 可选自动小节线（例如每 4 个和弦/音符画一条极简小节竖线）
-    if (barEvery > 0 && idx > 0 && idx % barEvery === 0) {
-      const prevCx =
-        fixedSlots > 1
-          ? notesStartX + 30 + ((usableW - 44) * (idx - 1)) / (slotTotal - 1)
-          : notesStartX + 34 + (usableW - 68) * ((idx - 1) / (count - 1));
-      const barX = (prevCx + cx) / 2;
-      svg.appendChild(
-        svgEl("line", {
-          x1: barX,
-          y1: topLineY,
-          x2: barX,
-          y2: botLineY,
-          class: "staff-barline staff-barline--measure",
-        })
-      );
+    const { x: cx, parts, left, right } = positions[idx];
+    if (idx && ev.barStart) {
+      const prev = positions[idx - 1];
+      const barX = (prev.x + prev.right + cx - left) / 2;
+      measures += `M${barX} ${topLineY}V${botLineY}`;
     }
 
-    const state = ev.state || "active";
+    const state = ev.state || "pending";
+    const signs = [];
+    let heads = "";
+    const headClass = ev.value <= 2 ? "staff-notehead staff-hollow" : "staff-notehead";
     const group = svgEl("g", { class: `staff-event staff-event--${state}` });
 
     // 多音符乐句时为当前目标位置添加柔和指示竖光带
-    if (count > 1 && state === "active") {
+    if (events.length > 1 && state === "active") {
       group.appendChild(
         svgEl("rect", {
           x: cx - 22,
@@ -316,31 +298,20 @@ export function renderStaffSvg(container, spec) {
       );
     }
 
-    // 按音高排序，处理同谱表内二度紧邻错位
-    const notesByClef = { treble: [], bass: [] };
-    for (const n of ev.notes || []) {
-      const c = isGrand ? n.clef || (n.midi >= 60 ? "treble" : "bass") : clefMode;
-      notesByClef[c].push({ ...n, clef: c, step: diatonicStep(n.letter, n.octave) });
+    if (ev.rest) {
+      const y = trebleBottomY - 30;
+      group.appendChild(svgEl("path", { class: "staff-rest", d: restPath(ev.value, cx, y) }));
+      if (ev.dotted) dots += `M${cx + 13} ${y - 7.5}h.1`;
     }
 
-    for (const c of ["treble", "bass"]) {
-      const list = notesByClef[c].sort((a, b) => a.step - b.step);
+    for (const c of clefs) {
+      const list = parts[c];
       if (list.length === 0) continue;
 
       const bottomStep = c === "bass" ? BASS_BOTTOM_STEP : TREBLE_BOTTOM_STEP;
       const topStep = bottomStep + 8;
 
-      // 计算符头水平偏移（相邻二度错开）
-      let prevOffset = false;
-      for (let i = 0; i < list.length; i++) {
-        if (i > 0 && list[i].step - list[i - 1].step === 1 && !prevOffset) {
-          list[i].xShift = 16;
-          prevOffset = true;
-        } else {
-          list[i].xShift = 0;
-          prevOffset = false;
-        }
-      }
+      const maxShift = Math.max(...list.map(n => n.xShift));
 
       // 绘制加线（去重）
       const ledgerSteps = new Set();
@@ -353,16 +324,7 @@ export function renderStaffSvg(container, spec) {
       }
       for (const s of ledgerSteps) {
         const ly = (c === "bass" ? bassBottomY : trebleBottomY) - (s - bottomStep) * halfGap;
-        const maxShift = list.some((n) => n.xShift > 0) ? 16 : 0;
-        group.appendChild(
-          svgEl("line", {
-            x1: cx - 16,
-            y1: ly,
-            x2: cx + 16 + maxShift,
-            y2: ly,
-            class: "staff-ledger",
-          })
-        );
+        ledgers += `M${cx - 12} ${ly}h${24 + maxShift}`;
       }
 
       // 绘制符干（取平均音位决定朝上或朝下）
@@ -372,57 +334,68 @@ export function renderStaffSvg(container, spec) {
       const lowestY = stepToY(c, list[0].letter, list[0].octave);
       const highestY = stepToY(c, list[list.length - 1].letter, list[list.length - 1].octave);
       const stemLen = 46;
-      const stemX = stemUp ? cx + 8.5 : cx - 8.5;
-      const stemY1 = stemUp ? lowestY - 2 : highestY + 2;
+      const stemX = cx + (stemUp || maxShift ? 7.4 : -7.4);
+      const stemY1 = stemUp ? lowestY - 1 : highestY + 1;
       const stemY2 = stemUp ? highestY - stemLen : lowestY + stemLen;
-
-      group.appendChild(
-        svgEl("line", {
-          x1: stemX,
-          y1: stemY1,
-          x2: stemX,
-          y2: stemY2,
-          class: "staff-stem",
-        })
-      );
+      const value = ev.value || 4;
+      top = Math.min(top, highestY - 40, stemY2 - 10);
+      bottom = Math.max(bottom, lowestY + 40, stemY2 + 10);
+      if (value !== 1) {
+        stems += `M${stemX} ${stemY1}V${stemY2}`;
+        const dir = stemUp ? 1 : -1;
+        for (let f = 8, i = 0; f <= value; f *= 2, i++) {
+          flags += `M${stemX} ${stemY2 + dir * i * 8}q16 ${dir * 11} 10 ${dir * 24}q2 ${dir * -10} -10 ${dir * -16}Z`;
+        }
+      }
+      const edge = (stemUp ? lowestY + 9 : highestY - 9);
+      const bend = stemUp ? 11 : -11;
+      if (ev.tied && !idx) {
+        ties += `M${cx - left - 6} ${edge}q8 ${bend} ${left + 1} 0`;
+      }
+      if (ev.tieNext) {
+        const from = cx + maxShift + 5;
+        const to = (positions[idx + 1]?.x ?? staffRight) - 6;
+        ties += `M${from} ${edge}Q${(from + to) / 2} ${edge + bend} ${to} ${edge}`;
+      }
 
       // 绘制临时变音记号与椭圆符头
-      list.forEach((n, ni) => {
+      list.forEach(n => {
         const ny = stepToY(c, n.letter, n.octave);
         const nx = cx + n.xShift;
 
         if (n.accidental) {
           const sym = n.accidental === "#" ? "♯" : n.accidental === "b" ? "♭" : "♮";
-          const accX = cx - 25 - (ni % 2) * 11;
-          group.appendChild(
-            svgEl(
-              "text",
-              {
-                x: accX,
-                y: ny + (n.accidental === "#" ? 8 : 6),
-                class: "staff-accidental staff-accidental--note",
-              },
-              sym
-            )
-          );
+          signs.push({ x: cx - 24 - n.signColumn * 15, y: ny + (n.accidental === "#" ? 8 : 6), sym });
         }
 
-        group.appendChild(
-          svgEl("ellipse", {
-            cx: nx,
-            cy: ny,
-            rx: 9.6,
-            ry: 6.9,
-            transform: `rotate(-18 ${nx} ${ny})`,
-            class: "staff-notehead",
-          })
-        );
+        if (ev.dotted) dots += `M${cx + right - 4} ${ny - (n.step % 2 ? 0 : halfGap)}h.1`;
+        // Batch completed chords into one path. A pair of rotated half
+        // ellipses uses the same radii and angle as the active noteheads.
+        if (state === "pending" && ev.notes.length > 1) {
+          heads += `M${nx - 7.34} ${ny + 1.967}a7.6 5.35 -15 1 0 14.68 -3.934a7.6 5.35 -15 1 0 -14.68 3.934Z`;
+        } else {
+          group.appendChild(svgEl("ellipse", {
+            cx: nx, cy: ny, rx: 7.6, ry: 5.35,
+            transform: `rotate(-15 ${nx} ${ny})`, class: headClass,
+          }));
+        }
       });
     }
 
+    if (heads) group.appendChild(svgEl("path", { d: heads, class: headClass }));
+    if (signs.length) group.appendChild(svgEl("text", {
+      x: signs.map(s => s.x).join(" "), y: signs.map(s => s.y).join(" "),
+      class: "staff-accidental staff-accidental--note",
+    }, signs.map(s => s.sym).join("")));
     svg.appendChild(group);
   });
 
-  container.replaceChildren();
-  container.appendChild(svg);
+  if (measures) svg.prepend(svgEl("path", { d: measures, class: "staff-barline staff-barline--measure" }));
+  if (ledgers) svg.prepend(svgEl("path", { d: ledgers, class: "staff-ledger" }));
+  for (const [className, d] of [["staff-stem", stems], ["staff-flag", flags], ["staff-dot", dots], ["staff-tie", ties]]) {
+    if (d) svg.appendChild(svgEl("path", { class: className, d }));
+  }
+  drawOctaves(svg, events, positions, top, bottom);
+  svg.setAttribute("viewBox", `0 ${top} ${staffRight + 34} ${bottom - top}`);
+  container.replaceChildren(svg);
 }
