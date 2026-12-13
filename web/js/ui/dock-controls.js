@@ -127,9 +127,9 @@ export function setupDockControls({ keyboardView, midi, controller, prefs }) {
     pedalReadout.classList.toggle("is-pedal-down", down);
   });
 
-  midi.on("demoState", ({ playing, name }) => {
-    stopDemoBtn.hidden = !playing;
-    if (playing) showToast(`正在示范演奏：${name}`);
+  midi.on("demoState", ({ playing, pending, started, name }) => {
+    stopDemoBtn.hidden = !playing && !pending;
+    if (started) showToast(`正在示范演奏：${name}`);
   });
 
   midi.on("status", ({ connected, message }) => {

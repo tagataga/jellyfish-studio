@@ -301,6 +301,7 @@ try {
     await click("#stage-jukebox-btn");
     await page.locator("[data-demo-key]").first().click();
     await expectSound(before);
+    assert.equal(await page.locator("#toast-host .toast").filter({ hasText: "正在示范演奏：" }).count(), 1);
     await click("#dock-stop-demo");
     await page.locator("#dock-stop-demo").waitFor({ state: "hidden" });
   });
@@ -335,6 +336,7 @@ try {
       await click('.jukebox-sim-play[data-demo-key="ravel_barque"]');
       await page.locator("#stage-jukebox-dialog").waitFor({ state: "hidden" });
       await expectSound(before);
+      assert.equal(await page.locator("#toast-host .toast").filter({ hasText: "海上孤舟" }).count(), 1);
       await items.first().waitFor({ state: "detached" });
       await click("#stage-jukebox-btn");
       assert.equal(await items.count(), 13);
@@ -864,7 +866,7 @@ try {
       await tab.locator("#audio-enter").click();
       await tab.waitForFunction(() => Boolean(navigator.serviceWorker?.controller), null, { timeout: 20000 });
       const media = await tab.evaluate(async () =>
-        (await (await fetch("assets/samples/v2-iowa-8086/manifest.json")).json()).map(row => row.url));
+        (await (await fetch("assets/samples/v3-iowa-clean/manifest.json")).json()).map(row => row.url));
       assert.equal(media.length > 100, true, "expected complete sample manifest");
       media.push(...Object.values(DEMO_PERFORMANCES).map(demo => demo.midiUrl));
       // clients.claim() can run before the media warmup has finished.
@@ -872,7 +874,7 @@ try {
       let missing;
       do {
         missing = await tab.evaluate(async paths => {
-          const cache = await caches.open("jf-samples-v2-iowa-8086");
+          const cache = await caches.open("jf-samples-v3-iowa-clean");
           const cached = new Set((await cache.keys()).map(req => req.url));
           return paths.filter(path => !cached.has(new URL(path, location.href).href));
         }, media);

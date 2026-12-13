@@ -19,7 +19,7 @@ try {
 
   const results = await page.evaluate(async () => {
     const { AudioEngine } = await import("/js/core/audio-engine.js");
-    const manifestResponse = await fetch("/assets/samples/v2-iowa-8086/manifest.json");
+    const manifestResponse = await fetch("/assets/samples/v3-iowa-clean/manifest.json");
     if (!manifestResponse.ok) throw new Error(`采样清单加载失败：HTTP ${manifestResponse.status}`);
     const manifest = await manifestResponse.json();
     const rate = 44100;
@@ -46,6 +46,31 @@ try {
         for (let i = first; i < last; i++) sum += channel[i] ** 2;
       }
       return Math.sqrt(sum / ((last - first) * pcm.length));
+    }
+
+    async function softTails() {
+      const samples = manifest.filter(row => row.layer === "pp");
+      const context = makeContext(samples.length);
+      const engine = await loadEngine(context, samples);
+      // 直接检查解码后的弱奏采样，避开混响和压缩器。串联高通以隔离尾部嘶声。
+      const high = context.createBiquadFilter();
+      const second = context.createBiquadFilter();
+      for (const filter of [high, second]) {
+        filter.type = "highpass";
+        filter.frequency.value = 7000;
+        filter.Q.value = -3;
+      }
+      high.connect(second).connect(context.destination);
+      samples.forEach(({ midi }, i) => {
+        const source = context.createBufferSource();
+        source.buffer = engine.sampleLayers.pp.get(midi);
+        source.connect(high);
+        source.start(i, 3, 1);
+      });
+      const pcm = channels(await context.startRendering());
+      return samples.map(({ name }, i) => ({
+        name, db: 20 * Math.log10(rms(pcm, i + 0.05, i + 1)),
+      }));
     }
 
     async function fastPassage() {
@@ -203,10 +228,15 @@ try {
     const fast = await fastPassage();
     const pedal = [];
     for (const depth of [0, 0.45, 1]) pedal.push(await halfPedal(depth));
-    return { fast, pedal, partial: await partialBank(), dynamics: await dynamics(), chords: await fullChords() };
+    return { fast, pedal, partial: await partialBank(), dynamics: await dynamics(), chords: await fullChords(), tails: await softTails() };
   });
 
   const { fast, pedal, partial } = results;
+  assert.equal(results.tails.length, 28);
+  console.log(`弱奏尾段 7 kHz 高通后最高电平 ${Math.max(...results.tails.map(t => t.db)).toFixed(1)} dBFS`);
+  for (const { name, db } of results.tails) {
+    assert.ok(db < -96, `${name} 弱奏尾段高频噪声过大 (${db.toFixed(1)} dBFS)`);
+  }
   console.log(`满音量连续十音和弦峰值 ${results.chords.toFixed(6)}`);
   assert.ok(results.chords > 0 && results.chords <= 1, "满音量强奏不得削波");
   for (const { midi, levels } of results.dynamics) {

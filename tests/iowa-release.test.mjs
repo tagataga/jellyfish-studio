@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,12 +9,15 @@ import { ASSET_ROOT, validateIowaAssets } from "../scripts/verify-iowa-assets.mj
 import { resolveSampleMix } from "../web/js/core/audio-engine.js";
 
 const web = fileURLToPath(new URL("../web/", import.meta.url));
-test("release retains the complete 8086 inventory, gains and source hashes", () => {
+test("release keeps the Iowa inventory, gains and unmodified mf/ff audio alongside cleaned pp", () => {
   const { rows, bytes } = validateIowaAssets(web);
   assert.equal(rows.length, 146);
-  assert.equal(bytes, 12_152_165);
+  assert.equal(bytes, 12_152_193);
   assert.deepEqual(rows.filter(r => r.gainDb).map(r => [r.midi, r.gainDb]), [[27, 6], [33, 8]]);
-  assert.equal(rows.filter(r => r.source.method === "historical-recipe+identical-mp3-audio-frames").length, 58);
+  assert.equal(rows.filter(r => r.source.method === "historical-recipe+identical-mp3-audio-frames").length, 30);
+  assert.equal(rows.filter(r => r.source.method === "iowa-aiff-spectral-v3").length, 28);
+  const retained = rows.filter(r => r.layer !== "pp").map(r => r.sha256).join("");
+  assert.equal(createHash("sha256").update(retained).digest("hex"), "b9392000248e86a825fcb3fa1836f8dd7bdffc54f122e68f0c98229d368056fe");
 });
 
 test("the release rejects substituted bytes even if the file is still present", t => {

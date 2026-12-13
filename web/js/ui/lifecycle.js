@@ -76,7 +76,7 @@ export function bindLifecycle({ keyboardView, stage, controller, midi }) {
 }
 
 export async function loadSamples(controller, showToast) {
-  const response = await fetch("assets/samples/v2-iowa-8086/manifest.json");
+  const response = await fetch("assets/samples/v3-iowa-clean/manifest.json");
   if (!response.ok) throw new Error(`采样清单加载失败（HTTP ${response.status}）`);
   await controller.loadLocalSamples(await response.json());
   const { pp, mf, ff, total } = controller.getLoadedLayerSummary();

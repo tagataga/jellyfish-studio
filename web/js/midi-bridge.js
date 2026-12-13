@@ -34,7 +34,11 @@ export class MidiBridge extends MidiInput {
     if (state.state === "loaded") return;
     const demo = meta && meta.source !== "replay";
     this.demoPlayingKey = demo && state.state !== "stopped" ? meta.key : null;
-    this._emit("demoState", { playing: Boolean(demo && state.state === "playing"), key: this.demoPlayingKey, name: meta?.name ?? "" });
+    const playing = Boolean(demo && state.state === "playing");
+    // 暂停恢复、跳转和变速也会再次进入 playing；每次选曲只通知一次起奏。
+    const started = playing && !meta.started;
+    if (started) meta.started = true;
+    this._emit("demoState", { playing, started, key: this.demoPlayingKey, name: meta?.name ?? "" });
     if (state.state === "stopped") this._playback = null;
   }
 
@@ -55,7 +59,7 @@ export class MidiBridge extends MidiInput {
     const epoch = this._playEpoch;
     this._playback = { source: "demo", key: demoKey, name: demo.name, pending: true };
     this.demoPlayingKey = demoKey;
-    this._emit("demoState", { playing: true, key: demoKey, name: demo.name });
+    this._emit("demoState", { playing: false, pending: true, key: demoKey, name: demo.name });
     try {
       let parsed = this._demoCache.get(demoKey);
       if (!parsed) {

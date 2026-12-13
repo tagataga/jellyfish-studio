@@ -23,7 +23,7 @@ from build_sample_manifest import LAYERS, ROOT, SAMPLES, scan_samples
 from build_steinway_samples import SAMPLE_RATE, ffmpeg_executable, integrated_loudness, run_ffmpeg
 
 
-RELEASE_SAMPLES = ROOT / "web/assets/samples/v2-iowa-8086"
+RELEASE_SAMPLES = ROOT / "web/assets/samples/v3-iowa-clean"
 # Keep the proven response of the approved bank, not an artificial adjacent-note leveling target.
 RELEASE_LUFS = {"pp": (-59, -40), "mf": (-44, -18), "ff": (-44, -23)}
 

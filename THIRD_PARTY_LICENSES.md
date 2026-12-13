@@ -4,7 +4,9 @@
 
 University of Iowa Electronic Music Studios / Lawrence Fritts. The [official use statement](https://theremin.music.uiowa.edu/MIS.html) permits use of the recordings in projects without restrictions. The [Steinway B piano inventory](https://theremin.music.uiowa.edu/MISpiano.html) lists the source AIFF recordings.
 
-The official app uses the approved 8086 set byte-for-byte: 146 stereo, 44.1 kHz MP3s (28 pp / 88 mf / 30 ff), 12,152,165 bytes. [The manifest](web/assets/samples/v2-iowa-8086/manifest.json) gives each AIFF name, official URL and SHA-256, each published MP3 SHA-256 and byte count, and any pitch substitution. The 58 pp/ff MP3s were authenticated by reproducing every MP3 audio frame using the historical recipe; the 88 mf entries were matched to the historical build's output and input SHA-256 records. E♭1 pp +6 dB and A1 pp +8 dB are player gains, not new encodes. The older mono T1 builder is historical and must not replace this release bank.
+The [v3 manifest](web/assets/samples/v3-iowa-clean/manifest.json) records the original AIFF URLs, input and output SHA-256 hashes, pitch substitutions and sizes for 146 stereo 44.1 kHz MP3s. Jellyfish Studio remastered the 28 pp notes from the verified Iowa AIFFs using stereo spectral noise reduction. The 88 mf and 30 ff files retain their approved 8086 bytes. E♭1 pp and A1 pp retain their respective +6 dB and +8 dB playback gains.
+
+To reproduce the bank, cache the listed pp AIFFs in `.cache/iowa-mis/` and run `python scripts/build_clean_piano.py` with NumPy, SciPy, SoundFile and FFmpeg with libmp3lame. The builder reads the reference bank from Git commit `378651f`. Run `python scripts/check_samples.py` to check the encoded output.
 
 ## ASAP Dataset 示范 MIDI
 

@@ -1,6 +1,6 @@
 const SCOPE = new URL(self.registration.scope);
-const SHELL_CACHE = "jf-shell-repertoire-v2";
-const MEDIA_CACHE = "jf-samples-v2-iowa-8086";
+const SHELL_CACHE = "jf-shell-clean-pp-v3";
+const MEDIA_CACHE = "jf-samples-v3-iowa-clean";
 const OLD_CACHE = /^(?:jf-shell-|jf-samples-v|jellyfish-shell-v|fp30x-steinway-samples-v)/;
 const REL_ASSETS = [
   "./",
@@ -8,7 +8,7 @@ const REL_ASSETS = [
   "assets/apple-touch-icon.png?v=2",
   "assets/icon-192.png?v=2",
   "assets/icon-512.png?v=2",
-  "assets/samples/v2-iowa-8086/manifest.json",
+  "assets/samples/v3-iowa-clean/manifest.json",
   "css/studio.css",
   "js/core/audio-engine.js",
   "js/core/chord-detector.js",
@@ -71,8 +71,8 @@ const DEMO_ASSETS = [
   "assets/demos/bach_bwv846_fugue.mid",
   "assets/demos/bach_italian.mid"
 ];
-const MANIFEST = "assets/samples/v2-iowa-8086/manifest.json";
-const AUDIO_PATH = /^assets\/samples\/v2-iowa-8086\/(?:pp|mf|ff)\/[A-G](?:b)?[0-8]\.mp3$/;
+const MANIFEST = "assets/samples/v3-iowa-clean/manifest.json";
+const AUDIO_PATH = /^assets\/samples\/v3-iowa-clean\/(?:pp|mf|ff)\/[A-G](?:b)?[0-8]\.mp3$/;
 const MIDI_PATH = /^assets\/demos\/[a-z][a-z0-9_]*\.mid$/;
 const absolute = name => new URL(name, SCOPE).href;
 const home = absolute("./");

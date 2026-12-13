@@ -3,7 +3,7 @@
 //
 //   node scripts/check-deploy.mjs --url https://<preview>.pages.dev/
 //
-// 检查项：首页 200 HTML；assets/samples/v2-iowa-8086/manifest.json 条目数与 URL 集合与本地清单一致；
+// 检查项：首页 200 HTML；assets/samples/v3-iowa-clean/manifest.json 条目数与 URL 集合与本地清单一致；
 // 逐一核对 146 个 MP3 的 SHA-256、类型及 immutable，另检查示范 .mid 缓存；
 // /sw.js 200 JS 且 no-cache；首页引用的第一方 CSS/脚本/图标/manifest 全部 GET 200 且类型正确。
 // 任一项失败打印确切路径与原因并以非 0 退出。零依赖（仅用内置 fetch）。
@@ -141,9 +141,9 @@ for (const href of links) {
 
 // ---------- 3. 采样清单：与本地清单核对条目数与 URL 集合 ----------
 const { rows: localManifest } = validateIowaAssets(webRoot);
-const manifestBytes = await readFile(path.join(webRoot, "assets/samples/v2-iowa-8086/manifest.json"));
+const manifestBytes = await readFile(path.join(webRoot, "assets/samples/v3-iowa-clean/manifest.json"));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
-const remoteManifestUrl = new URL("assets/samples/v2-iowa-8086/manifest.json", base);
+const remoteManifestUrl = new URL("assets/samples/v3-iowa-clean/manifest.json", base);
 let remoteManifest;
 try {
   const response = await get(remoteManifestUrl.href);

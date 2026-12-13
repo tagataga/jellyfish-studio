@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
-export const ASSET_ROOT = "assets/samples/v2-iowa-8086";
+export const ASSET_ROOT = "assets/samples/v3-iowa-clean";
 export const MAX_SAMPLE_BYTES = 13_000_000;
 const mf = Array.from({ length: 88 }, (_, i) => i + 21);
 const ff = mf.filter(n => (n - 21) % 3 === 0);
@@ -42,6 +42,8 @@ export function validateIowaAssets(webRoot) {
       p.file === master && isHash(p.sha256), `Invalid Iowa provenance: ${row.url}`);
     requireValue(row.layer === "mf"
       ? p.method === "historical-build-record+output-sha256" && Number.isFinite(p.startTrimMs) && p.startTrimMs >= 0
+      : row.layer === "pp"
+      ? p.method === "iowa-aiff-spectral-v3" && Number.isInteger(p.startFrame) && p.startFrame >= 0 && Number.isFinite(p.encodingGainDb)
       : p.method === "historical-recipe+identical-mp3-audio-frames" && p.audioFrames === 178,
       `Missing provenance evidence: ${row.url}`);
     const audio = readFileSync(path.join(webRoot, row.url));
