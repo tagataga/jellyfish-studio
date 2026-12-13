@@ -1,88 +1,128 @@
 /**
- * Jellyfish Studio · 真人钢琴家实录音乐会试听曲库（13 首公开权威 MIDI，来自 ASAP / Piano-e-Competition 数据集）
+ * Jellyfish Studio · 真人钢琴家实录音乐会试听曲库（37 首公开权威 MIDI，来自 ASAP / Piano-e-Competition 数据集）
  * + 纯前端零依赖标准 MIDI (SMF Format 0 / 1) 高精度解析器（支持多轨、Tempo Map、127 级力度与 CC64 延音踏板）
  */
 
-export const DEMO_PERFORMANCES = {
-  ravel_pavane: {
-    name: "拉威尔 · 悼念公主的帕凡舞曲",
-    composer: "Maurice Ravel",
-    era: "印象派 · 真人实录完整版",
-    midiUrl: "assets/demos/ravel_pavane.mid",
-  },
-  ravel_ondine: {
-    name: "拉威尔 · 夜之幽灵《水妖 Ondine》",
-    composer: "Maurice Ravel",
-    era: "印象派 · 真人实录完整版",
-    midiUrl: "assets/demos/ravel_ondine.mid",
-  },
-  debussy_reflets: {
-    name: "德彪西 · 意象集《水中倒影》",
-    composer: "Claude Debussy",
-    era: "印象派 · 真人实录完整版",
-    midiUrl: "assets/demos/debussy_reflets.mid",
-  },
-  chopin_ballade_1: {
-    name: "肖邦 · 第一叙事曲 Op.23",
-    composer: "Frédéric Chopin",
-    era: "浪漫派 · 真人实录完整版",
-    midiUrl: "assets/demos/chopin_ballade_1.mid",
-  },
-  chopin_barcarolle: {
-    name: "肖邦 · 船歌 Op.60",
-    composer: "Frédéric Chopin",
-    era: "浪漫派 · 真人实录完整版",
-    midiUrl: "assets/demos/chopin_barcarolle.mid",
-  },
-  chopin_op10_12: {
-    name: "肖邦 · 革命练习曲 Op.10 No.12",
-    composer: "Frédéric Chopin",
-    era: "浪漫派 · 真人实录完整版",
-    midiUrl: "assets/demos/chopin_op10_12.mid",
-  },
-  liszt_campanella: {
-    name: "李斯特 · 钟（La Campanella）",
-    composer: "Franz Liszt",
-    era: "炫技浪漫 · 真人实录完整版",
-    midiUrl: "assets/demos/liszt_campanella.mid",
-  },
-  rach_op23_4: {
-    name: "拉赫玛尼诺夫 · D大调前奏曲 Op.23 No.4",
-    composer: "Sergei Rachmaninoff",
-    era: "晚期浪漫 · 真人实录完整版",
-    midiUrl: "assets/demos/rach_op23_4.mid",
-  },
-  beethoven_op13_2: {
-    name: "贝多芬 · 悲怆奏鸣曲第二乐章",
-    composer: "Ludwig van Beethoven",
-    era: "古典派 · 歌唱性慢板实录",
-    midiUrl: "assets/demos/beethoven_op13_2.mid",
-  },
-  beethoven_op27_3: {
-    name: "贝多芬 · 月光奏鸣曲第三乐章",
-    composer: "Ludwig van Beethoven",
-    era: "古典派 · 暴风雨终曲实录",
-    midiUrl: "assets/demos/beethoven_op27_3.mid",
-  },
-  schubert_op90_3: {
-    name: "舒伯特 · 降G大调即兴曲 Op.90 No.3",
-    composer: "Franz Schubert",
-    era: "早期浪漫 · 真人实录完整版",
-    midiUrl: "assets/demos/schubert_op90_3.mid",
-  },
-  mozart_k331_3: {
-    name: "莫扎特 · 土耳其进行曲 K.331",
-    composer: "W. A. Mozart",
-    era: "古典派 · 真人实录完整版",
-    midiUrl: "assets/demos/mozart_k331_3.mid",
-  },
-  bach_bwv846: {
-    name: "巴赫 · 平均律 C大调前奏曲 BWV 846",
-    composer: "J. S. Bach",
-    era: "巴洛克 · 真人实录完整版",
-    midiUrl: "assets/demos/bach_bwv846.mid",
-  },
+export const DEMO_STYLES = {
+  featured: "精选",
+  impressionist: "印象派",
+  romantic: "浪漫派",
+  virtuoso: "炫技浪漫",
+  late_romantic: "晚期浪漫",
+  classical: "古典派",
+  baroque: "巴洛克",
+  all: "全部",
 };
+
+const composers = {
+  ravel: "Maurice Ravel",
+  debussy: "Claude Debussy",
+  chopin: "Frédéric Chopin",
+  liszt: "Franz Liszt",
+  rach: "Sergei Rachmaninoff",
+  beethoven: "Ludwig van Beethoven",
+  schubert: "Franz Schubert",
+  mozart: "W. A. Mozart",
+  bach: "J. S. Bach",
+  schumann: "Robert Schumann",
+  brahms: "Johannes Brahms",
+  scriabin: "Alexander Scriabin",
+  glinka: "Mikhail Glinka",
+  haydn: "Joseph Haydn",
+};
+
+function performance(key, name, composerId, style, form, moods, featured = false, era) {
+  const styleLabel = DEMO_STYLES[style];
+  return [key, {
+    name, composer: composers[composerId], composerId, style, styleLabel, form, moods, featured,
+    era: era ?? `${styleLabel} · 真人实录完整版`,
+    midiUrl: `assets/demos/${key}.mid`,
+  }];
+}
+
+// 定义顺序也用于推荐同分时的稳定排序。
+export const DEMO_PERFORMANCES = Object.fromEntries([
+  performance("ravel_pavane", "拉威尔 · 悼念公主的帕凡舞曲", "ravel", "impressionist", "dance", ["典雅", "追忆"], true),
+  performance("ravel_ondine", "拉威尔 · 夜之幽灵《水妖 Ondine》", "ravel", "impressionist", "character", ["水景", "梦幻"], true),
+  performance("debussy_reflets", "德彪西 · 意象集《水中倒影》", "debussy", "impressionist", "character", ["水景", "诗意"], true),
+  performance("chopin_ballade_1", "肖邦 · 第一叙事曲 Op.23", "chopin", "romantic", "ballade", ["叙事", "激昂"], true),
+  performance("chopin_barcarolle", "肖邦 · 船歌 Op.60", "chopin", "romantic", "character", ["水景", "歌唱"], true),
+  performance("chopin_op10_12", "肖邦 · 革命练习曲 Op.10 No.12", "chopin", "virtuoso", "etude", ["激昂", "风暴"], true, "浪漫派 · 真人实录完整版"),
+  performance("liszt_campanella", "李斯特 · 钟（La Campanella）", "liszt", "virtuoso", "etude", ["灵动", "辉煌"], true),
+  performance("rach_op23_4", "拉赫玛尼诺夫 · D大调前奏曲 Op.23 No.4", "rach", "late_romantic", "prelude", ["歌唱", "温柔"], true),
+  performance("beethoven_op13_2", "贝多芬 · 悲怆奏鸣曲第二乐章", "beethoven", "classical", "sonata", ["歌唱", "温柔"], true, "古典派 · 歌唱性慢板实录"),
+  performance("beethoven_op27_3", "贝多芬 · 月光奏鸣曲第三乐章", "beethoven", "classical", "sonata", ["风暴", "激昂"], true, "古典派 · 暴风雨终曲实录"),
+  performance("schubert_op90_3", "舒伯特 · 降G大调即兴曲 Op.90 No.3", "schubert", "romantic", "impromptu", ["歌唱", "诗意"], true, "早期浪漫 · 真人实录完整版"),
+  performance("mozart_k331_3", "莫扎特 · 土耳其进行曲 K.331", "mozart", "classical", "dance", ["灵动", "明快"], true),
+  performance("bach_bwv846", "巴赫 · 平均律 C大调前奏曲 BWV 846", "bach", "baroque", "prelude", ["宁静", "流动"], true),
+  performance("ravel_barque", "拉威尔 · 镜《海上孤舟》", "ravel", "impressionist", "character", ["水景", "诗意"]),
+  performance("ravel_alborada", "拉威尔 · 镜《小丑的晨歌》", "ravel", "impressionist", "character", ["灵动", "舞曲"]),
+  performance("debussy_pour_le_piano_1", "德彪西 · 《为钢琴而作》前奏曲", "debussy", "impressionist", "prelude", ["流动", "辉煌"]),
+  performance("chopin_ballade_4", "肖邦 · 第四叙事曲 Op.52", "chopin", "romantic", "ballade", ["叙事", "追忆"]),
+  performance("chopin_berceuse", "肖邦 · 摇篮曲 Op.57", "chopin", "romantic", "character", ["温柔", "宁静"]),
+  performance("chopin_op10_3", "肖邦 · 离别练习曲 Op.10 No.3", "chopin", "romantic", "etude", ["歌唱", "追忆"]),
+  performance("schubert_op90_4", "舒伯特 · 降A大调即兴曲 Op.90 No.4", "schubert", "romantic", "impromptu", ["灵动", "流动"]),
+  performance("schumann_arabeske", "舒曼 · 阿拉伯风格曲 Op.18", "schumann", "romantic", "character", ["诗意", "温柔"]),
+  performance("brahms_op118_2", "勃拉姆斯 · A大调间奏曲 Op.118 No.2", "brahms", "romantic", "character", ["温柔", "追忆"]),
+  performance("chopin_op25_11", "肖邦 · 冬风练习曲 Op.25 No.11", "chopin", "virtuoso", "etude", ["风暴", "流动"]),
+  performance("chopin_polonaise_53", "肖邦 · 英雄波兰舞曲 Op.53", "chopin", "virtuoso", "dance", ["辉煌", "激昂"]),
+  performance("liszt_gondoliera", "李斯特 · 威尼斯船歌（巡礼之年）", "liszt", "romantic", "character", ["水景", "歌唱"]),
+  performance("liszt_s145_2", "李斯特 · 侏儒之舞 S.145 No.2", "liszt", "virtuoso", "etude", ["灵动", "梦幻"]),
+  performance("liszt_mephisto", "李斯特 · 第一梅菲斯特圆舞曲", "liszt", "virtuoso", "dance", ["舞曲", "炽烈"]),
+  performance("rach_op23_6", "拉赫玛尼诺夫 · 降E大调前奏曲 Op.23 No.6", "rach", "late_romantic", "prelude", ["流动", "歌唱"]),
+  performance("rach_op32_5", "拉赫玛尼诺夫 · G大调前奏曲 Op.32 No.5", "rach", "late_romantic", "prelude", ["宁静", "诗意"]),
+  performance("scriabin_op8_11", "斯克里亚宾 · 降B小调练习曲 Op.8 No.11", "scriabin", "late_romantic", "etude", ["追忆", "歌唱"]),
+  performance("glinka_lark", "格林卡 / 巴拉基列夫 · 云雀", "glinka", "late_romantic", "character", ["歌唱", "诗意"]),
+  performance("beethoven_op13_3", "贝多芬 · 悲怆奏鸣曲第三乐章", "beethoven", "classical", "sonata", ["激昂", "灵动"]),
+  performance("beethoven_op31_2_3", "贝多芬 · 暴风雨奏鸣曲第三乐章", "beethoven", "classical", "sonata", ["风暴", "流动"]),
+  performance("mozart_k475", "莫扎特 · C小调幻想曲 K.475", "mozart", "classical", "fantasy", ["戏剧", "叙事"]),
+  performance("haydn_hob49_1", "海顿 · 降E大调奏鸣曲 Hob.XVI:49 第一乐章", "haydn", "classical", "sonata", ["典雅", "明快"]),
+  performance("bach_bwv846_fugue", "巴赫 · 平均律 C大调赋格 BWV 846", "bach", "baroque", "fugue", ["庄重", "沉思"]),
+  performance("bach_italian", "巴赫 · 意大利协奏曲 BWV 971", "bach", "baroque", "concerto", ["明快", "辉煌"]),
+]);
+
+export function listDemosByFilter(filterId) {
+  return Object.entries(DEMO_PERFORMANCES).filter(([, demo]) =>
+    filterId === "all" || (filterId === "featured" ? demo.featured : demo.style === filterId));
+}
+
+const relatedStyles = [
+  ["impressionist", "romantic"], ["virtuoso", "romantic"],
+  ["virtuoso", "late_romantic"], ["late_romantic", "romantic"],
+  ["classical", "romantic"], ["classical", "baroque"],
+];
+
+function recommendationReason(sameComposer, sameStyle, sharedMood, related, sameForm, label) {
+  if (sameComposer) return sameForm ? "同作曲家·同体裁" : "同作曲家";
+  if (sameStyle) return `同流派·${label}`;
+  if (sharedMood) return `同气质·${sharedMood}`;
+  if (related) return label.length <= 3 ? `相近流派·${label}` : `相近·${label}`;
+  return "同体裁";
+}
+
+export function getSimilarDemos(demoKey, { offset = 0, limit = 4, excludeKeys = [] } = {}) {
+  if (!Object.hasOwn(DEMO_PERFORMANCES, demoKey)) return { items: [], total: 0, hasMore: false };
+  const source = DEMO_PERFORMANCES[demoKey];
+  const excluded = new Set([demoKey, ...excludeKeys]);
+  const ranked = [];
+  for (const [key, demo] of Object.entries(DEMO_PERFORMANCES)) {
+    if (excluded.has(key)) continue;
+    const sameComposer = source.composerId === demo.composerId;
+    const sameStyle = source.style === demo.style;
+    const related = !sameStyle && relatedStyles.some(pair => pair.includes(source.style) && pair.includes(demo.style));
+    const shared = source.moods.filter(mood => demo.moods.includes(mood));
+    const sameForm = source.form === demo.form;
+    const score = (sameComposer ? 50 : 0) + (sameStyle ? 30 : related ? 14 : 0)
+      + shared.length * 10 + (sameForm ? 6 : 0);
+    if (!score) continue;
+    const reason = recommendationReason(sameComposer, sameStyle, shared[0], related, sameForm, demo.styleLabel);
+    ranked.push({ key, demo, score, reason, sameComposer, sameStyle });
+  }
+  ranked.sort((a, b) => b.score - a.score || b.sameComposer - a.sameComposer || b.sameStyle - a.sameStyle);
+  const total = ranked.length;
+  const items = ranked.slice(offset, offset + limit).map(({ key, demo, score, reason }) => ({ key, demo, score, reason }));
+  return { items, total, hasMore: offset + items.length < total };
+}
 
 /* ==================== 纯前端零依赖标准 MIDI (.mid) 解析器 ==================== */
 

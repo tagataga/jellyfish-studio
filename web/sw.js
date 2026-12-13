@@ -1,5 +1,5 @@
 const SCOPE = new URL(self.registration.scope);
-const SHELL_CACHE = "jf-shell-hud-hotfix-3";
+const SHELL_CACHE = "jf-shell-repertoire-v2";
 const MEDIA_CACHE = "jf-samples-v2-iowa-8086";
 const OLD_CACHE = /^(?:jf-shell-|jf-samples-v|jellyfish-shell-v|fp30x-steinway-samples-v)/;
 const REL_ASSETS = [
@@ -45,7 +45,31 @@ const DEMO_ASSETS = [
   "assets/demos/rach_op23_4.mid",
   "assets/demos/ravel_ondine.mid",
   "assets/demos/ravel_pavane.mid",
-  "assets/demos/schubert_op90_3.mid"
+  "assets/demos/schubert_op90_3.mid",
+  "assets/demos/ravel_barque.mid",
+  "assets/demos/ravel_alborada.mid",
+  "assets/demos/debussy_pour_le_piano_1.mid",
+  "assets/demos/chopin_ballade_4.mid",
+  "assets/demos/chopin_berceuse.mid",
+  "assets/demos/chopin_op10_3.mid",
+  "assets/demos/schubert_op90_4.mid",
+  "assets/demos/schumann_arabeske.mid",
+  "assets/demos/brahms_op118_2.mid",
+  "assets/demos/chopin_op25_11.mid",
+  "assets/demos/chopin_polonaise_53.mid",
+  "assets/demos/liszt_gondoliera.mid",
+  "assets/demos/liszt_s145_2.mid",
+  "assets/demos/liszt_mephisto.mid",
+  "assets/demos/rach_op23_6.mid",
+  "assets/demos/rach_op32_5.mid",
+  "assets/demos/scriabin_op8_11.mid",
+  "assets/demos/glinka_lark.mid",
+  "assets/demos/beethoven_op13_3.mid",
+  "assets/demos/beethoven_op31_2_3.mid",
+  "assets/demos/mozart_k475.mid",
+  "assets/demos/haydn_hob49_1.mid",
+  "assets/demos/bach_bwv846_fugue.mid",
+  "assets/demos/bach_italian.mid"
 ];
 const MANIFEST = "assets/samples/v2-iowa-8086/manifest.json";
 const AUDIO_PATH = /^assets\/samples\/v2-iowa-8086\/(?:pp|mf|ff)\/[A-G](?:b)?[0-8]\.mp3$/;

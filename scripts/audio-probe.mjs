@@ -90,6 +90,47 @@ try {
       return { peak, worstClick, windows: releaseTimes.length };
     }
 
+    async function fullChords() {
+      const context = makeContext(5);
+      const engine = await loadEngine(context, manifest);
+      engine.setSpace("hall");
+      engine.setVolume(1);
+      engine.setPedalDepth(1, 0);
+      for (let i = 0; i < 10; i++) {
+        const at = 0.1 + 0.26 * i;
+        for (const key of [36, 43, 48, 52, 55, 60, 64, 67, 72, 76]) {
+          const midi = key + i % 4;
+          engine.noteOn(midi, 1, at);
+          engine.noteOff(midi, at + 0.18);
+        }
+      }
+      let peak = 0;
+      for (const channel of channels(await context.startRendering())) {
+        for (const value of channel) peak = Math.max(peak, Math.abs(value));
+      }
+      return peak;
+    }
+
+    async function dynamics() {
+      const notes = [48, 60, 68, 72, 80];
+      const velocities = [0.24, 0.36, 0.45, 0.54, 0.72, 0.80, 0.88, 1];
+      const context = makeContext(notes.length * velocities.length * 0.5);
+      const engine = await loadEngine(context, manifest.filter(sample =>
+        notes.some(midi => Math.abs(sample.midi - midi) <= 3)));
+      engine.setSpace("dry");
+      const times = notes.map((midi, i) => velocities.map((velocity, j) => {
+        const at = (i * velocities.length + j) * 0.5;
+        engine.noteOn(midi, velocity, at);
+        engine.noteOff(midi, at + 0.23);
+        return at;
+      }));
+      const pcm = channels(await context.startRendering());
+      return times.map((row, i) => ({
+        midi: notes[i],
+        levels: row.map(at => 20 * Math.log10(rms(pcm, at + 0.02, at + 0.22))),
+      }));
+    }
+
     async function halfPedal(depth) {
       const midi = 60;
       const seconds = 16;
@@ -162,10 +203,17 @@ try {
     const fast = await fastPassage();
     const pedal = [];
     for (const depth of [0, 0.45, 1]) pedal.push(await halfPedal(depth));
-    return { fast, pedal, partial: await partialBank() };
+    return { fast, pedal, partial: await partialBank(), dynamics: await dynamics(), chords: await fullChords() };
   });
 
   const { fast, pedal, partial } = results;
+  console.log(`满音量连续十音和弦峰值 ${results.chords.toFixed(6)}`);
+  assert.ok(results.chords > 0 && results.chords <= 1, "满音量强奏不得削波");
+  for (const { midi, levels } of results.dynamics) {
+    console.log(`MIDI ${midi} 力度响应 dBFS: ${levels.map(db => db.toFixed(1)).join(" ")}`);
+    assert.ok(levels.every((db, i) => Number.isFinite(db) && (!i || db > levels[i - 1])),
+      `MIDI ${midi} 加力时响度应逐级上升`);
+  }
   const ratios = pedal.slice(1).map(({ decay }, index) => decay / pedal[index].decay);
   console.log(`快弹峰值 ${fast.peak.toFixed(6)}，${fast.windows} 个事件窗口最大差分/RMS ${fast.worstClick.ratio.toFixed(3)}（${fast.worstClick.time.toFixed(3)} s）`);
   console.log(`踏板 -40 dB 衰减 ${pedal.map(({ depth, decay }) => `d=${depth}: ${decay.toFixed(3)} s`).join("，")}，相邻倍率 ${ratios.map((ratio) => ratio.toFixed(3)).join(" / ")}`);

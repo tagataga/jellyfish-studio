@@ -122,7 +122,19 @@ try {
         await page.locator("#settings-dialog [data-close-dialog]").click();
         await page.locator("#stage-jukebox-btn").click();
         await check("jukebox");
+        await page.locator('.jukebox-filter[data-filter="all"]').click();
+        for (const count of [24, 36, 37]) {
+          await page.locator("[data-load-more]").click();
+          assert.equal(await page.locator(".jukebox-item").count(), count);
+        }
+        await page.locator('[data-similar-toggle="ravel_pavane"]').click();
+        await page.locator('[data-similar-pivot="ravel_barque"]').click();
+        await page.locator("[data-similar-more]").click();
+        await page.locator("[data-similar-more]").click();
+        assert.equal(await page.locator(".jukebox-sim-row").count(), 12);
+        await check("jukebox 37 + 12");
         await page.locator("#stage-jukebox-close").click();
+        await page.locator(".jukebox-item").first().waitFor({ state: "detached" });
         await page.locator("#stage-score-toggle").click();
         await page.locator("#stage-score-file-input").setInputFiles({ name:"budget.pdf", mimeType:"application/pdf", buffer:score });
         await page.locator("#stage-pdf-page-readout").filter({hasText:/\/ 2/}).waitFor();

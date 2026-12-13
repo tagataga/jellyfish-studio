@@ -16,9 +16,9 @@ export function normYAtVelocity(vel) {
   return Math.pow(nv, 1 / 0.96);
 }
 
-const pairLimit = (black, width, held) => black
-  ? Math.max(width * (held ? 0.22 : 0.14), held ? 6 : 3)
-  : Math.max(width * (held ? 0.23 : 0.15), held ? 7 : 4);
+const pairLimit = (black, width, held, scale) => black
+  ? Math.max(width * (held ? 0.22 : 0.14), (held ? 6 : 3) * scale)
+  : Math.max(width * (held ? 0.23 : 0.15), (held ? 7 : 4) * scale);
 
 export class KeyboardGeometry {
   tracks = [];
@@ -41,13 +41,15 @@ export class KeyboardGeometry {
         const half = BLACK_W * whiteWidth / 2;
         blackBySeam.set(seam, { midi, left: center - half, right: center + half });
       }
-      return { left, top, width, height, whites, pad, whiteWidth, blackBySeam };
+      // 竖屏双排白键可窄至 11px，按原 26px 白键比例缩小双键触发区，保留单音落指空间。
+      const seamScale = mode === 'dual88' ? Math.min(1, whiteWidth / 26) : 1;
+      return { left, top, width, height, whites, pad, whiteWidth, blackBySeam, seamScale };
     });
   }
 
   // A Map carries per-pointer onset timestamps; a Set carries membership only.
   hitTest(x, y, prevSet, now) {
-    for (const { left, top, width, height, whites, pad, whiteWidth, blackBySeam } of this.tracks) {
+    for (const { left, top, width, height, whites, pad, whiteWidth, blackBySeam, seamScale } of this.tracks) {
       if (!(x >= left && x < left + width && y >= top && y < top + height)) continue;
       const col = Math.floor((x - left) / whiteWidth);
       const i = col - pad;
@@ -67,7 +69,7 @@ export class KeyboardGeometry {
         if (midi === undefined) return;
         const distance = Math.abs(x - edge);
         const held = prevSet?.has(primary) && prevSet.has(midi);
-        if (distance >= best || distance > pairLimit(blackPair, whiteWidth, held)) return;
+        if (distance >= best || distance > pairLimit(blackPair, whiteWidth, held, seamScale)) return;
         if (prevSet instanceof Map && !prevSet.has(midi) && Number.isFinite(now)) {
           for (const onset of prevSet.values()) {
             if (Number.isFinite(onset) && now >= onset && now - onset < 45) return;

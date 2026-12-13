@@ -125,21 +125,19 @@ export class PianoKeyboardView {
         : Math.max(240, Math.min(440, Math.round(vh * (isLandscape ? 0.46 : 0.38))));
       const totalH = Math.round(minTotal + (maxTotal - minTotal) * this.zoomRatio);
 
-      // 窄屏竖屏手机（< 640px）给双排白键设最小舒适宽度 26px，避免 29 键挤成 13px 细条无法落指
-      const minDualWhiteW = vw < 640 ? 26 : 0;
-      const trackW = Math.max(vw, Math.round(DUAL_UPPER_WHITE_COUNT * minDualWhiteW));
-      const whiteW = trackW / DUAL_UPPER_WHITE_COUNT;
+      // 双排始终铺满可视宽度，窄屏也保留两端琴键和左侧踏板。
+      const whiteW = vw / DUAL_UPPER_WHITE_COUNT;
 
       this.currentHeight = totalH;
       this.whiteKeyWidth = whiteW;
 
       this.container.style.height = `${totalH}px`;
-      this.container.style.width = trackW > vw ? `${trackW}px` : "100%";
-      this.container.style.minWidth = trackW > vw ? `${trackW}px` : "100%";
+      this.container.style.width = "100%";
+      this.container.style.minWidth = "0";
       this.container.style.setProperty("--white-key-w", `${whiteW.toFixed(2)}px`);
       this.container.style.setProperty("--key-h", `${Math.round(totalH / 2)}px`);
 
-      if (scroller && trackW <= vw) scroller.scrollLeft = 0;
+      if (scroller) scroller.scrollLeft = 0;
       this._refreshGeometry();
       this.onHeightChange?.({
         mode: "dual88",

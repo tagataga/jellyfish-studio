@@ -17,6 +17,13 @@ test("lean tier follows touch-screen size or device memory", () => {
   assert.equal(sampleTier({ maxTouchPoints: 0, deviceMemory: 8 }, display), "full");
 });
 
+test("full bank extends mf coverage in both directions before filling semitones", () => {
+  const remaining = sampleWaves(manifest, "full")[1].map(job => job.midi);
+  const outer = anchors.filter(midi => midi < 48 || midi >= 84);
+  assert.deepEqual(remaining.slice(0, 4).sort((a, b) => a - b), [42, 45, 84, 87]);
+  assert.deepEqual(remaining.slice(0, outer.length).sort((a, b) => a - b), outer);
+});
+
 test("lean mf has exactly 30 minor-third anchors covering every key within one semitone", () => {
   const notes = sampleWaves(manifest, "lean").slice(0, 2).flat().map((job) => job.midi).sort((a, b) => a - b);
   assert.deepEqual(notes, anchors);
@@ -50,7 +57,7 @@ for (const tier of ["full", "lean"]) {
         await new Promise((resolve) => setImmediate(resolve));
         finished.add(url);
         inFlight--;
-        return {};
+        return { sampleRate: 44100, length: 128, numberOfChannels: 2, getChannelData: () => new Float32Array(128).fill(0.05) };
       },
     };
     const engine = new PianoAudioEngine({ context });

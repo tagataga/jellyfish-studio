@@ -24,7 +24,7 @@
 - **📖 Integrated PDF Score Stand（内置 PDF 乐谱架）**
   - Load local PDF sheet music directly in the browser via bundled **PDF.js** — zero cloud uploads; your scores stay 100% on your device.
 - **🎼 Real-Time Notation, Chord Detection & Export（实时记谱、和弦识别与导出）**
-  - Live grand-staff SVG rendering, real-time chord recognition, 13 classical demo pieces from the **ASAP Dataset** (Bach, Beethoven, Chopin, Debussy, Liszt, Mozart, Rachmaninoff, Ravel, Schubert), local `.mid` playback, and instant **MIDI / PDF export**.
+  - Live grand-staff SVG rendering, real-time chord recognition, 37 classical performances from the **ASAP Dataset** with style filters and offline recommendations, local `.mid` playback, and instant **MIDI / PDF export**.
 - **📴 Offline-First & Local-First PWA（离线可用 · 隐私优先）**
   - Installable on **iPadOS / iOS / Desktop** home screen with Service Worker asset caching (`jf-shell-*`). Once cached on first launch, plays completely offline with zero telemetry and zero server-side storage.
 

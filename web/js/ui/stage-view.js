@@ -11,7 +11,7 @@
 import { ChordDetector, formatNote } from "../core/chord-detector.js";
 import { renderStaffSvg } from "./staff-svg.js";
 import { exportMidiFile, exportScorePdfFile } from "./export-utils.js";
-import { DEMO_PERFORMANCES, parseMidiArrayBuffer } from "../core/demo-repertoire.js";
+import { DEMO_PERFORMANCES, DEMO_STYLES, getSimilarDemos, listDemosByFilter, parseMidiArrayBuffer } from "../core/demo-repertoire.js";
 
 const SPACE_OPTIONS = [
   { id: "dry", label: "Dry" }, { id: "salon", label: "Salon" }, { id: "hall", label: "Hall" },
@@ -91,6 +91,174 @@ export const ICON_ZOOM_1TO1 = `
     <rect x="13.8" y="1.5" width="3.8" height="8" rx="0.7" fill="currentColor"/>
   </svg>
 `;
+
+function bindJukebox(dialog, opener, midi, controller) {
+  const list = dialog.querySelector(".jukebox-list");
+  const filters = dialog.querySelector(".jukebox-filters");
+  let expanded;
+
+  function button(className, text, action) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = className;
+    btn.textContent = text;
+    btn.addEventListener("click", action);
+    return btn;
+  }
+
+  function updatePlay(btn) {
+    const active = btn.dataset.demoKey === midi.demoPlayingKey;
+    btn.classList.toggle("is-playing", active);
+    btn.dataset.badge = active ? "■ 停止" : "▶ 试听";
+    btn.setAttribute("aria-label", `${active ? "停止" : "试听"} ${btn.textContent}，${btn.dataset.detail}`);
+  }
+
+  function playButton(key, detail, className) {
+    const btn = button(className, DEMO_PERFORMANCES[key].name, () => {
+      controller.unlock();
+      if (midi.demoPlayingKey === key) {
+        midi.stopDemo();
+      } else {
+        midi.playDemo(key);
+        dialog.close();
+      }
+    });
+    btn.dataset.demoKey = key;
+    btn.dataset.detail = detail;
+    updatePlay(btn);
+    return btn;
+  }
+  midi.on("demoState", () => list.querySelectorAll("[data-demo-key]").forEach(updatePlay));
+
+  function collapse() {
+    if (!expanded) return;
+    expanded.setAttribute("aria-expanded", "false");
+    expanded.removeAttribute("aria-controls");
+    list.querySelector(".jukebox-similar").remove();
+    expanded = null;
+  }
+
+  function togglePanel(toggle, key) {
+    const closing = expanded === toggle;
+    collapse();
+    if (closing) return;
+    expanded = toggle;
+    const panel = document.createElement("section");
+    panel.id = "jukebox-similar";
+    panel.className = "jukebox-similar";
+    panel.setAttribute("aria-labelledby", "jukebox-pivot");
+    toggle.setAttribute("aria-expanded", "true");
+    toggle.setAttribute("aria-controls", panel.id);
+    toggle.after(panel);
+    const history = [];
+
+    function showPivot(pivot, count = 4) {
+      const heading = document.createElement("h4");
+      heading.id = "jukebox-pivot";
+      heading.tabIndex = -1;
+      const title = DEMO_PERFORMANCES[pivot].name.split(" · ").at(-1);
+      heading.textContent = `与《${title.replaceAll("《", "〈").replaceAll("》", "〉")}》相似`;
+      panel.replaceChildren(heading);
+      if (history.length) {
+        panel.append(button("jukebox-back", "← 返回", () => {
+          const previous = history.pop();
+          showPivot(previous.pivot, previous.count);
+        }));
+      }
+      let shown = 0;
+      function appendBatch(limit) {
+        const { items, hasMore } = getSimilarDemos(pivot, { offset: shown, limit });
+        for (const item of items) {
+          const row = document.createElement("div");
+          row.className = "jukebox-sim-row";
+          const next = button("jukebox-sim-pivot", "相似 ›", () => {
+            history.push({ pivot, count: shown });
+            showPivot(item.key);
+          });
+          next.dataset.similarPivot = item.key;
+          next.setAttribute("aria-label", `以${item.demo.name}推荐相似曲目`);
+          const play = playButton(item.key, item.reason, "jukebox-sim-play");
+          row.append(play, next);
+          panel.append(row);
+          if (shown && item === items[0]) play.focus();
+        }
+        shown += items.length;
+        if (hasMore && shown < 12) {
+          const more = button("jukebox-more", "更多相似", () => {
+            more.remove();
+            appendBatch(4);
+          });
+          more.dataset.similarMore = "";
+          panel.append(more);
+        }
+      }
+      appendBatch(count);
+      heading.focus({ preventScroll: true });
+      (history.length ? panel : toggle).scrollIntoView({ block: "start" });
+    }
+    showPivot(key);
+  }
+
+  function selectFilter(id) {
+    collapse();
+    list.replaceChildren();
+    list.scrollTop = 0;
+    for (const btn of filters.children) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.filter === id));
+    }
+    const entries = listDemosByFilter(id);
+    function appendPage(offset) {
+      const page = id === "all" ? entries.slice(offset, offset + 12) : entries;
+      // 每行共用网格的两列，不为 37 行额外挂载容器与徽章。
+      for (const [key, demo] of page) {
+        const play = playButton(key, `${demo.composer} · ${demo.styleLabel}`, "jukebox-entry jukebox-item");
+        const toggle = button("jukebox-sim-toggle", "相似", () => togglePanel(toggle, key));
+        toggle.dataset.similarToggle = key;
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.setAttribute("aria-label", `与${demo.name}相似的曲目`);
+        list.append(play, toggle);
+        if (offset && key === page[0][0]) play.focus();
+      }
+      const end = offset + page.length;
+      if (end < entries.length) {
+        const more = button("jukebox-more", `加载更多曲目（剩余 ${entries.length - end} 首）`, () => {
+          more.remove();
+          appendPage(end);
+        });
+        more.dataset.loadMore = "";
+        list.append(more);
+      }
+    }
+    appendPage(0);
+  }
+
+  opener.addEventListener("click", () => {
+    for (const [id, label] of Object.entries(DEMO_STYLES)) {
+      const filter = button("jukebox-filter", id === "virtuoso" ? "炫技" : label, () => selectFilter(id));
+      filter.dataset.filter = id;
+      filters.append(filter);
+    }
+    selectFilter("featured");
+    dialog.showModal();
+    filters.scrollLeft = 0;
+    list.scrollTop = 0;
+  });
+  dialog.querySelector("#stage-jukebox-close").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    expanded = null;
+    list.replaceChildren();
+    filters.replaceChildren();
+  });
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    dialog.addEventListener("click", event => {
+      if (event.target !== dialog) return;
+      const { left, right, top, bottom } = dialog.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+        dialog.close();
+      }
+    });
+  }
+}
 
 export class StageModule {
   constructor({ rootEl, midiBridge, controller, keyboardView, prefs, notify }) {
@@ -373,10 +541,10 @@ export class StageModule {
         </div>
 
         <!-- 音乐会级试听曲库 & 本地 MIDI 自动演奏浮窗 -->
-        <dialog class="studio-dialog jukebox-dialog" id="stage-jukebox-dialog">
+        <dialog class="studio-dialog jukebox-dialog" id="stage-jukebox-dialog" closedby="any" aria-labelledby="stage-jukebox-title">
           <div class="dialog-form">
             <div class="dialog-head">
-              <h3>♫ 施坦威试听曲库</h3>
+              <h3 id="stage-jukebox-title">♫ 施坦威试听曲库</h3>
               <div class="jukebox-head-actions">
                 <button type="button" class="btn btn-subtle btn-xs" id="stage-midi-load-btn" title="打开本地任意 .mid 标准 MIDI 文件自动演奏">+ MIDI</button>
                 <input type="file" id="stage-midi-file-input" accept=".mid,.midi,audio/midi" hidden />
@@ -391,6 +559,7 @@ export class StageModule {
                 <option value="1.25">1.25×</option><option value="1.5">1.5×</option>
               </select></label>
             </div>
+            <div class="jukebox-filters" role="group" aria-label="筛选曲目"></div>
             <div class="jukebox-list" id="stage-jukebox-list"></div>
           </div>
         </dialog>
@@ -448,48 +617,10 @@ export class StageModule {
   }
 
   _bindEvents() {
-    // 试听曲库浮窗（10 首古典与印象派名曲 + 本地 .mid 标准 MIDI 自动演奏）
     const jukeDlg = this.root.querySelector("#stage-jukebox-dialog");
-    const jukeList = this.root.querySelector("#stage-jukebox-list");
     const jukeBtn = this.root.querySelector("#stage-jukebox-btn");
     const jukeLabel = this.root.querySelector("#stage-jukebox-label");
-
-    const renderJukebox = () => {
-      const playingKey = this.midi.demoPlayingKey;
-      jukeList.innerHTML = Object.entries(DEMO_PERFORMANCES)
-        .map(([key, item]) => {
-          const active = playingKey === key;
-          return `
-            <button type="button" class="jukebox-item ${active ? "is-playing" : ""}" data-demo-key="${key}">
-              <div class="jukebox-item__main">
-                <strong>${item.name}</strong>
-                <span>${item.composer || ""} · ${item.era || ""}</span>
-              </div>
-              <span class="jukebox-item__badge">${active ? "■ 停止" : "▶ 试听"}</span>
-            </button>
-          `;
-        })
-        .join("");
-      jukeList.querySelectorAll("[data-demo-key]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const k = btn.dataset.demoKey;
-          this.controller.unlock();
-          if (this.midi.demoPlayingKey === k) {
-            this.midi.stopDemo();
-          } else {
-            this.midi.playDemo(k);
-            jukeDlg.close();
-          }
-          renderJukebox();
-        });
-      });
-    };
-
-    jukeBtn.addEventListener("click", () => {
-      renderJukebox();
-      jukeDlg.showModal();
-    });
-    this.root.querySelector("#stage-jukebox-close").addEventListener("click", () => jukeDlg.close());
+    bindJukebox(jukeDlg, jukeBtn, this.midi, this.controller);
 
     const midiLoadBtn = this.root.querySelector("#stage-midi-load-btn");
     const midiFileInput = this.root.querySelector("#stage-midi-file-input");
@@ -512,7 +643,6 @@ export class StageModule {
     this.midi.on("demoState", ({ playing }) => {
       jukeBtn.classList.toggle("is-active", playing);
       if (jukeLabel) jukeLabel.textContent = playing ? "Playing" : "Demo";
-      if (jukeDlg.open) renderJukebox();
     });
 
     const transportControls = this.root.querySelector("#stage-transport-controls");

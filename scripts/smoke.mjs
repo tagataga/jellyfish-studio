@@ -1,3 +1,4 @@
+import { DEMO_PERFORMANCES } from "../web/js/core/demo-repertoire.js";
 import assert from "node:assert/strict";
 import { readFile, mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -303,6 +304,49 @@ try {
     await click("#dock-stop-demo");
     await page.locator("#dock-stop-demo").waitFor({ state: "hidden" });
   });
+  await check("S3.similar", async () => {
+    const panel = page.locator(".jukebox-similar");
+    const rows = panel.locator(".jukebox-sim-row");
+    const items = page.locator(".jukebox-item");
+    await click("#stage-jukebox-btn");
+    try {
+      assert.equal(await items.count(), 13);
+      const before = await countStarts();
+      await click('[data-similar-toggle="ravel_pavane"]');
+      assert.equal(await rows.count(), 4);
+      await click("[data-similar-more]");
+      assert.equal(await rows.count(), 8);
+      await click('[data-similar-pivot="ravel_barque"]');
+      assert.equal(await rows.count(), 4);
+      assert.match(await panel.locator("h4").textContent(), /海上孤舟/);
+      await click(".jukebox-back");
+      assert.equal(await rows.count(), 8);
+      assert.match(await panel.locator("h4").textContent(), /帕凡舞曲/);
+      await click('[data-similar-toggle="bach_bwv846"]');
+      assert.equal(await panel.count(), 1);
+      assert.equal(await page.locator('[data-similar-toggle="ravel_pavane"]').getAttribute("aria-expanded"), "false");
+      await click('.jukebox-filter[data-filter="baroque"]');
+      assert.equal(await items.count(), 3);
+      assert.equal(await panel.count(), 0);
+      await click('.jukebox-filter[data-filter="all"]');
+      assert.equal(await items.count(), 12);
+      await click('[data-similar-toggle="ravel_pavane"]');
+      assert.equal(await countStarts(), before);
+      await click('.jukebox-sim-play[data-demo-key="ravel_barque"]');
+      await page.locator("#stage-jukebox-dialog").waitFor({ state: "hidden" });
+      await expectSound(before);
+      await items.first().waitFor({ state: "detached" });
+      await click("#stage-jukebox-btn");
+      assert.equal(await items.count(), 13);
+      await click('[data-similar-toggle="ravel_pavane"]');
+      await click('.jukebox-sim-play.is-playing[data-demo-key="ravel_barque"]');
+      await page.locator("#dock-stop-demo").waitFor({ state: "hidden" });
+      assert.equal(await rows.count(), 4);
+    } finally {
+      if (await page.locator("#stage-jukebox-dialog").isVisible()) await click("#stage-jukebox-close");
+      if (await page.locator("#dock-stop-demo").isVisible()) await click("#dock-stop-demo");
+    }
+  });
   await check("S4.localMidi", async () => {
     const before = await countStarts();
     await click("#stage-jukebox-btn");
@@ -438,6 +482,38 @@ try {
 
   await check("S8.desktop", () => checkLayout(desktop, "1280x800.png"));
   await check("S8.portrait", () => checkLayout(portrait));
+  await check("S8.dual88Portrait", async () => {
+    try {
+      await click('[data-dock-kb-mode="dual88"]');
+      for (const viewport of [{ width: 320, height: 568 }, { width: 360, height: 800 }, { width: 412, height: 915 }]) {
+        await page.setViewportSize(viewport);
+        await nextPaint();
+        await nextPaint();
+        const visible = await page.locator(".piano-scroller").evaluate(scroller => {
+          const keys = [...scroller.querySelectorAll(".piano-key")];
+          return {
+            overflow: scroller.scrollWidth - scroller.clientWidth,
+            reachable: keys.filter(key => {
+              const box = key.getBoundingClientRect();
+              const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height * 0.82);
+              return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && key.contains(hit);
+            }).length,
+          };
+        });
+        assert.deepEqual(visible, { overflow: 0, reachable: 88 }, `dual88 at ${viewport.width}px`);
+      }
+      for (const midi of [21, 22, 59, 60, 61, 108]) {
+        await pointer(key(midi), "pointerdown");
+        await active(midi, "1");
+        await pointer(key(midi), "pointerup");
+        await active(midi, "0");
+      }
+      await checkPedal(".dual-ped-btn", ".dual-ped-lock");
+    } finally {
+      await page.setViewportSize(portrait);
+      await click('[data-dock-kb-mode="zoom"]');
+    }
+  });
   await check("S8.portraitChordToolbar", async () => {
     for (const width of [320, 390, 768, 820]) {
       await checkLayout({ width, height: 950 });
@@ -550,6 +626,16 @@ try {
         await click("#audio-enter");
         for (const mode of ["zoom", "dual88"]) {
           await click(`[data-dock-kb-mode="${mode}"]`);
+          // On reload the app centers C4 asynchronously. Verify that initial
+          // position before recording hit targets, never after a rotation.
+          if (mode === "zoom") {
+            await page.waitForFunction(() => {
+              const scroller = document.querySelector(".piano-scroller");
+              const middleC = scroller.querySelector('[data-midi="60"]');
+              const center = middleC.offsetLeft + middleC.offsetWidth / 2;
+              return Math.abs(center - scroller.scrollLeft - scroller.clientWidth / 2) <= 2;
+            });
+          }
           await playVisibleKeys(mode);
           await page.setViewportSize(sideways);
           await nextPaint();
@@ -780,11 +866,20 @@ try {
       const media = await tab.evaluate(async () =>
         (await (await fetch("assets/samples/v2-iowa-8086/manifest.json")).json()).map(row => row.url));
       assert.equal(media.length > 100, true, "expected complete sample manifest");
-      await tab.waitForFunction(async paths => {
-        const cache = await caches.open("jf-samples-v2-iowa-8086");
-        const cached = new Set((await cache.keys()).map(req => req.url));
-        return paths.every(path => cached.has(new URL(path, location.href).href));
-      }, media, { timeout: 30000, polling: 250 });
+      media.push(...Object.values(DEMO_PERFORMANCES).map(demo => demo.midiUrl));
+      // clients.claim() can run before the media warmup has finished.
+      const deadline = Date.now() + 30000;
+      let missing;
+      do {
+        missing = await tab.evaluate(async paths => {
+          const cache = await caches.open("jf-samples-v2-iowa-8086");
+          const cached = new Set((await cache.keys()).map(req => req.url));
+          return paths.filter(path => !cached.has(new URL(path, location.href).href));
+        }, media);
+        if (!missing.length) break;
+        await tab.waitForTimeout(250);
+      } while (Date.now() < deadline);
+      assert.deepEqual(missing, [], "media missing before offline reload");
       const keys = await tab.evaluate(() => caches.keys());
       assert(keys.includes("unrelated-app-smoke"), "activation removed an unrelated cache");
       assert(!keys.includes("jf-shell-obsolete-smoke"), "activation kept an obsolete Jellyfish shell");
@@ -802,6 +897,11 @@ try {
         cancelable:true,clientX:box.x+box.width*.5,clientY:box.y+box.height*.8});
       await tab.waitForFunction(n => window.offlineSampleStarts > n,before);
       await key.dispatchEvent("pointerup",{pointerType:"touch",pointerId:14,bubbles:true});
+      await tab.locator("#stage-jukebox-btn").click();
+      await tab.locator('[data-similar-toggle="bach_bwv846"]').click();
+      const starts = await tab.evaluate(() => window.offlineSampleStarts);
+      await tab.locator('.jukebox-sim-play[data-demo-key="bach_bwv846_fugue"]').click();
+      await tab.waitForFunction(n => window.offlineSampleStarts > n, starts);
     } finally {
       await fresh.close();
     }

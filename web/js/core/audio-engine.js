@@ -19,6 +19,58 @@ const SAMPLE_LAYERS = [
   { layer: "ff", calibration: 3.45, velocity: VELOCITY_TIERS.ffMin + 0.08 },
 ];
 
+// 只在解码时测量起音与前 300ms 双声道能量，不在触键回调中扫描 PCM。
+// 按音域柔和修整离群电平，保留录音的力度层差异和高音自然衰减。
+export function measurePianoSample(buffer, midi, layer, gainDb = 0) {
+  const rate = buffer.sampleRate;
+  const frames = Math.min(buffer.length, Math.round(rate * 0.3));
+  const left = buffer.getChannelData(0);
+  const right = buffer.getChannelData(buffer.numberOfChannels - 1);
+  let energy = 0;
+  let peak = 0;
+  for (let i = 0; i < frames; i++) {
+    energy += left[i] * left[i] + right[i] * right[i];
+    peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]));
+  }
+  // 去掉各层不同的录音前导空白，留出 3ms 给琴槌起音。
+  let onset = 0;
+  const limit = Math.min(frames, Math.round(rate * 0.04));
+  while (onset < limit && Math.max(Math.abs(left[onset]), Math.abs(right[onset])) < peak * 0.025) onset++;
+  const offset = Math.max(0, onset / rate - 0.003);
+
+  const layerDb = layer === "pp" ? -2 : layer === "ff" ? 1.5 : 0;
+  const registerDb = -Math.max(0, 48 - midi) * 0.17 - Math.max(0, midi - 78) * 0.45;
+  const targetDb = -16 + registerDb + layerDb;
+  const calibration = SAMPLE_LAYERS.find(entry => entry.layer === layer).calibration;
+  const levelDb = 10 * Math.log10(energy / (2 * frames)) + gainDb + 20 * Math.log10(calibration);
+  const trimDb = Math.max(-6, Math.min(6, (targetDb - levelDb) * 0.8));
+  return { offset, gain: 10 ** ((gainDb + trimDb) / 20) };
+}
+
+// 同一琴键的不同录音并不总是互不相关。按播放时的音高和起点对齐，
+// 估计前 200ms 的相关系数，避免交叉淡化时基音互相抵消或过度叠加。
+export function layerCorrelation(a, startA, b, startB, rateB) {
+  const rate = a.sampleRate;
+  const first = Math.round(startA * rate);
+  const second = Math.round(startB * rate);
+  const frames = Math.min(rate * 0.2, a.length - first, (b.length - second - 1) / rateB);
+  let aa = 0, bb = 0, ab = 0;
+  for (let ch = 0; ch < Math.min(a.numberOfChannels, b.numberOfChannels); ch++) {
+    const x = a.getChannelData(ch);
+    const y = b.getChannelData(ch);
+    for (let i = 0; i < frames; i += 4) {
+      const pos = second + i * rateB;
+      const j = Math.floor(pos);
+      const u = x[first + i];
+      const v = y[j] + (y[j + 1] - y[j]) * (pos - j);
+      aa += u * u;
+      bb += v * v;
+      ab += u * v;
+    }
+  }
+  return aa && bb ? ab / Math.sqrt(aa * bb) : 0;
+}
+
 export function lookupSampleLayer(bank, midi, tuningA4 = 440) {
   let nearest = null;
   let distance = Infinity;
@@ -130,6 +182,9 @@ export function sampleWaves(sampleList, tier) {
     const wave = bank !== "mf" ? 2 : centralAnchor ? 0 : 1;
     waves[wave].push({ midi, layer: bank, url, gainDb });
   }
+  // 先向高低两端补齐小三度采样，再加载相邻半音，减少启动时回退到合成音的琴键数。
+  const priority = ({ midi }) => (midi - 21) % 3 === 0 ? Math.abs(midi - 66) : 88;
+  waves[1].sort((a, b) => priority(a) - priority(b));
   return waves;
 }
 
@@ -231,7 +286,7 @@ export class PianoAudioEngine extends EventTarget {
       mf: new Map(),
       ff: new Map(),
     };
-    this.sampleGains = new WeakMap();
+    this.sampleSettings = new WeakMap();
     this.sampleLayerBanks = {
       pp: [],
       mf: [],
@@ -270,17 +325,17 @@ export class PianoAudioEngine extends EventTarget {
       }
       // 主输出带轻微柔化压缩，防止和弦削波失真
       const compressor = this.ctx.createDynamicsCompressor();
-      compressor.threshold.value = -14;
-      compressor.knee.value = 18;
-      compressor.ratio.value = 4;
-      compressor.attack.value = 0.004;
-      compressor.release.value = 0.18;
+      compressor.threshold.value = -12;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 2.5;
+      compressor.attack.value = 0.008;
+      compressor.release.value = 0.14;
 
       const limiter = this.ctx.createDynamicsCompressor();
-      limiter.threshold.value = -3;
+      limiter.threshold.value = -4.5;
       limiter.knee.value = 0;
       limiter.ratio.value = 20;
-      limiter.attack.value = 0.001;
+      limiter.attack.value = 0.0005;
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.muted ? 0 : this.volume;
@@ -307,15 +362,23 @@ export class PianoAudioEngine extends EventTarget {
     const rate = this.ctx.sampleRate;
     const len = Math.floor(rate * durationSec);
     const buf = this.ctx.createBuffer(2, len, rate);
+    // 直达声先到，反射声稍后渐入，让密集和弦的琴槌轮廓保持清晰。
+    const predelay = Math.round(rate * 0.014);
+    // 同一房间的反射应当稳定。固定噪声种子，左右声道使用连续的独立片段。
+    let seed = 0x4a465350;
     for (let ch = 0; ch < 2; ch++) {
       const data = buf.getChannelData(ch);
       let lp = 0;
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const white = Math.random() * 2 - 1;
+      for (let i = predelay; i < len; i++) {
+        const t = (i - predelay) / (len - predelay);
+        const buildup = Math.min(1, (i - predelay) / (rate * 0.018));
+        seed ^= seed << 13;
+        seed ^= seed >>> 17;
+        seed ^= seed << 5;
+        const white = seed / 0x80000000;
         // 低通平滑，模拟木质琴房温暖反射而非金属噪点
         lp = lp * 0.72 + white * 0.28;
-        data[i] = lp * Math.pow(1 - t, decay);
+        data[i] = lp * buildup * Math.pow(1 - t, decay);
       }
     }
     return buf;
@@ -450,7 +513,7 @@ export class PianoAudioEngine extends EventTarget {
     const l = this.sampleLayers[layer] ? layer : "mf";
     this.sampleLayers[l].set(midi, buffer);
     this.sampleLayerBanks[l] = Array.from(this.sampleLayers[l].entries())
-      .map(([m, buf]) => ({ midi: m, buffer: buf, sampleGain: this.sampleGains.get(buf) ?? 1 }))
+      .map(([m, buf]) => ({ midi: m, buffer: buf, sampleGain: this.sampleSettings.get(buf).gain }))
       .sort((a, b) => a.midi - b.midi);
     if (l === "mf") {
       this.sampleBank = this.sampleLayerBanks.mf;
@@ -512,9 +575,18 @@ export class PianoAudioEngine extends EventTarget {
         }
         buffer = await decode(url);
       }
-      if (layer === "pp" && ((midi === 27 && gainDb === 6) || (midi === 33 && gainDb === 8))) {
-        this.sampleGains.set(buffer, 10 ** (gainDb / 20));
+      const settings = measurePianoSample(buffer, midi, layer, gainDb);
+      if (layer !== "mf") {
+        // mf 先于 pp/ff 加载。只分析可在同一键上混合的邻近录音。
+        settings.correlations = new WeakMap();
+        for (const base of this.sampleLayerBanks.mf) {
+          if (Math.abs(base.midi - midi) > 4) continue;
+          const baseOffset = this.sampleSettings.get(base.buffer).offset;
+          const rate = 2 ** ((base.midi - midi) / 12);
+          settings.correlations.set(base.buffer, layerCorrelation(base.buffer, baseOffset, buffer, settings.offset, rate));
+        }
       }
+      this.sampleSettings.set(buffer, settings);
       this._registerDecodedSample(midi, buffer, layer);
       this._emitStatus();
     };
@@ -699,10 +771,16 @@ export class PianoAudioEngine extends EventTarget {
     const pitchNorm = (midi - 21) / 87;
     const registerComp = 1.0 + (pitchNorm > 0.72 ? (pitchNorm - 0.72) * 0.75 : 0);
     const voiceGain = ctx.createGain();
-    const dynEnv = Math.pow(vel, isMultiLayer ? 1.08 : 1.32);
-    const peakGain = registerComp * dynEnv;
+    const dynEnv = Math.pow(vel, isMultiLayer ? 1.12 : 1.32);
+    let peakGain = registerComp * dynEnv;
+    if (mix.length === 2) {
+      const [mf, other] = mix[0].layer === "mf" ? mix : [mix[1], mix[0]];
+      const correlation = this.sampleSettings.get(other.buffer).correlations.get(mf.buffer) ?? 0;
+      // 等功率混音的交叉项。最深的相消也限制在约 +4 dB 补偿内。
+      peakGain /= Math.sqrt(Math.max(0.4, 1 + 2 * mf.weight * other.weight * correlation));
+    }
     voiceGain.gain.setValueAtTime(0.0005, now);
-    voiceGain.gain.linearRampToValueAtTime(peakGain, now + 0.004);
+    voiceGain.gain.linearRampToValueAtTime(peakGain, now + 0.004 - vel * 0.002);
 
     const output = this._connectVoice(toneFilter, voiceGain, (pitchNorm - 0.5) * 0.42);
 
@@ -719,12 +797,13 @@ export class PianoAudioEngine extends EventTarget {
       src.buffer = part.buffer;
       src.playbackRate.value = part.playbackRate;
       const layerGain = ctx.createGain();
-      layerGain.gain.value = part.weight * part.calibration * (midi >= 24 && midi <= 36 && part.layer === "pp" ? (part.sampleGain ?? 1) : 1);
+      layerGain.gain.value = part.weight * part.calibration * part.sampleGain;
       src.connect(layerGain);
       layerGain.connect(rumbleFilter);
-      src.start(now);
+      const { offset } = this.sampleSettings.get(part.buffer);
+      src.start(now, offset);
       nodes.push(src);
-      duration = Math.max(duration, part.buffer.duration / part.playbackRate);
+      duration = Math.max(duration, (part.buffer.duration - offset) / part.playbackRate);
     }
     this._trackVoice(midi, now, now + duration, peakGain, Math.min(duration, 3), nodes, output, source);
   }

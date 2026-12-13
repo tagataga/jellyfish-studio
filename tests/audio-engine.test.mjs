@@ -3,12 +3,38 @@ import { test } from "node:test";
 import {
   PianoAudioEngine,
   damperTimeConstant,
+  layerCorrelation,
   lookupSampleLayer,
+  measurePianoSample,
   resolveSampleMix,
   selectVoiceToSteal,
 } from "../web/js/core/audio-engine.js";
 
 const sample = (midi) => ({ midi, buffer: { midi } });
+
+function recording(signal) {
+  const pcm = Float32Array.from({ length: 300 }, (_, i) => signal(i));
+  return { length: pcm.length, sampleRate: 1000, numberOfChannels: 1, getChannelData: () => pcm };
+}
+
+test("sample preparation keeps the hammer lead-in and bounds gain correction to six dB", () => {
+  const soft = recording(i => i < 16 ? 0 : 0.0001);
+  const loud = recording(() => 0.9);
+  const quiet = measurePianoSample(soft, 60, "mf");
+  assert.ok(Math.abs(quiet.offset - 0.013) < 1e-8);
+  assert.equal(quiet.gain, 10 ** (6 / 20));
+  assert.equal(measurePianoSample(loud, 60, "mf").offset, 0);
+  assert.equal(measurePianoSample(loud, 60, "mf").gain, 10 ** (-6 / 20));
+  assert.equal(measurePianoSample(soft, 27, "pp", 6).gain, 10 ** (12 / 20));
+});
+
+test("crossfade analysis aligns transposed recordings and distinguishes inverted phase", () => {
+  const base = recording(i => Math.cos(i * 0.09));
+  const shifted = recording(i => -Math.cos((i - 10) * 0.18));
+  assert.equal(layerCorrelation(base, 0, base, 0, 1), 1);
+  assert.ok(layerCorrelation(base, 0, shifted, 0.01, 0.5) < -0.999);
+  assert.equal(layerCorrelation(base, 0, recording(() => 0), 0, 1), 0);
+});
 
 test("a scheduled pedal release survives an intervening immediate press", () => {
   const context = { currentTime: 0 };

@@ -1,4 +1,4 @@
-"""从开源 ASAP Dataset（CC BY-NC-SA 4.0）一键下载 13 首真人钢琴家实录标准 MIDI 示范曲。
+"""从开源 ASAP Dataset（CC BY-NC-SA 4.0）一键下载 37 首真人钢琴家实录标准 MIDI 示范曲。
 
 来源致谢：
 - fosfrancesco/asap-dataset (Aligned Scores and Performances, International Piano-e-Competition)
@@ -33,6 +33,30 @@ DEMO_MAP: dict[str, str] = {
     "schubert_op90_3.mid": "Schubert/Impromptu_op.90_D.899/3/Hou06M.mid",
     "mozart_k331_3.mid": "Mozart/Piano_Sonatas/11-3/Stahievitch02.mid",
     "bach_bwv846.mid": "Bach/Prelude/bwv_846/Shi05M.mid",
+    "ravel_barque.mid": "Ravel/Miroirs/3_Une_Barque/DupreeF20.mid",
+    "ravel_alborada.mid": "Ravel/Miroirs/4_Alborada_del_gracioso/CHOE02.mid",
+    "debussy_pour_le_piano_1.mid": "Debussy/Pour_le_Piano/1/MunA12M.mid",
+    "chopin_ballade_4.mid": "Chopin/Ballades/4/ChenC04M.mid",
+    "chopin_berceuse.mid": "Chopin/Berceuse_op_57/LeungM07M.mid",
+    "chopin_op10_3.mid": "Chopin/Etudes_op_10/3/SunMeiting08.mid",
+    "schubert_op90_4.mid": "Schubert/Impromptu_op.90_D.899/4/Dossin04.mid",
+    "schumann_arabeske.mid": "Schumann/Arabeske/Min09M.mid",
+    "brahms_op118_2.mid": "Brahms/Six_Pieces_op_118/2/Shilyaev03.mid",
+    "chopin_op25_11.mid": "Chopin/Etudes_op_25/11/ChenS02.mid",
+    "chopin_polonaise_53.mid": "Chopin/Polonaises/53/Chon08M.mid",
+    "liszt_gondoliera.mid": "Liszt/Annees_de_pelerinage_2/1_Gondoliera/LeungM08M.mid",
+    "liszt_s145_2.mid": "Liszt/Concert_Etude_S145/2/Lo02.mid",
+    "liszt_mephisto.mid": "Liszt/Mephisto_Waltz/Avdeeva03.mid",
+    "rach_op23_6.mid": "Rachmaninoff/Preludes_op_23/6/Nikiforov14M.mid",
+    "rach_op32_5.mid": "Rachmaninoff/Preludes_op_32/5/KorchinskayaKogan03.mid",
+    "scriabin_op8_11.mid": "Scriabin/Etudes_op_8/11/Shi03.mid",
+    "glinka_lark.mid": "Glinka/The_Lark/Denisova10M.mid",
+    "beethoven_op13_3.mid": "Beethoven/Piano_Sonatas/8-3/Na06M.mid",
+    "beethoven_op31_2_3.mid": "Beethoven/Piano_Sonatas/17-3/KaszoS11M.mid",
+    "mozart_k475.mid": "Mozart/Fantasie_475/Huangci05M.mid",
+    "haydn_hob49_1.mid": "Haydn/Keyboard_Sonatas/49-1/Hou01.mid",
+    "bach_bwv846_fugue.mid": "Bach/Fugue/bwv_846/Shi05M.mid",
+    "bach_italian.mid": "Bach/Italian_concerto/KyykhynenT03.mid",
 }
 
 # Git blob SHA-1 IDs of the published ASAP copies, including the blob header.
@@ -50,6 +74,30 @@ PUBLISHED_BLOBS = {
     "schubert_op90_3.mid": "0454eadf8d226518bf2aad2d2b40c26dfbd62c72",
     "mozart_k331_3.mid": "166d538701d4d7d71e81fdff0e16e181ab4fb14e",
     "bach_bwv846.mid": "b44574a62d503c7bf3af20f0f1a103273f8a844e",
+    "ravel_barque.mid": "a08c26fa3f39588c7afd8a0ad1492ca88caca020",
+    "ravel_alborada.mid": "9c5ccb3c872475c798a3c7a4d02e55b73575cd55",
+    "debussy_pour_le_piano_1.mid": "53fb5062b2905d4dc9d34d7c45c150823ceb6aa2",
+    "chopin_ballade_4.mid": "0c97b24d5aa1f7c7313bf134ed226c34ae5a2f27",
+    "chopin_berceuse.mid": "22c93a0f60c0a45a374dcbf8480443d5d9233027",
+    "chopin_op10_3.mid": "e964fd3750cb7e7b1dbd82ee5f2fe0fee93913fb",
+    "schubert_op90_4.mid": "47b7785c61bee8f1cea5755a6bf73c54114734d7",
+    "schumann_arabeske.mid": "9e9f46e2c34cebe581c2e8b0d1b3d0d75e8e5a04",
+    "brahms_op118_2.mid": "28b16d8bc22893d677c7eb3d37178a725814e585",
+    "chopin_op25_11.mid": "48f14e431fcf9d8927c15d97d472c5a946e27b40",
+    "chopin_polonaise_53.mid": "63fb49e3454537080ac00f7d57ab5b21cc662113",
+    "liszt_gondoliera.mid": "7a5ed6e6f952b3a1fd93041c922ed31d295594aa",
+    "liszt_s145_2.mid": "d92d77e03730dfebaf2922f330be45e62a2c8309",
+    "liszt_mephisto.mid": "ae7e0b4e43c29deffbed2dc490f5da8f80a2f2b7",
+    "rach_op23_6.mid": "1dd0d3c5dc9c6d1cb4472a3c29dbc5b3841f1b50",
+    "rach_op32_5.mid": "2338c0268e09867e2eb5e01b7766d21b1881a690",
+    "scriabin_op8_11.mid": "b1d7874227c5a808d18f0cd13c90397b62377e6b",
+    "glinka_lark.mid": "0f7d0deb737b6e2aad95362b1b771fc7443001e9",
+    "beethoven_op13_3.mid": "5bfef0bd80479332c5a91683b17b9dd51009a523",
+    "beethoven_op31_2_3.mid": "27c7040d0e4bda8e8153ba247764afbc0e999e17",
+    "mozart_k475.mid": "a4e9fab3ec629f72ed1a6e297f83b072054c35b6",
+    "haydn_hob49_1.mid": "2742572e95f4176dd21deee440e9df1f5c8e665b",
+    "bach_bwv846_fugue.mid": "19fb2e9964b179bb5a1c8e6bd1b8fc3875d27060",
+    "bach_italian.mid": "64d4d18871e835081901a86044dce91166fdc2f1",
 }
 
 

@@ -55,6 +55,19 @@ test('dual88 rows share 29 columns and the lower six-column gap does not hit', (
   assert.deepEqual(notes(g.hitTest(580, 180)), [59]);
 });
 
+test('portrait dual88 keeps single-note space on thin black and white keys', () => {
+  const g = new KeyboardGeometry();
+  g.updateViewport({ mode: 'dual88', trackRects: [
+    { left: 0, top: 0, width: 319, height: 100, range: [60, 108] },
+    { left: 0, top: 100, width: 319, height: 100, range: [21, 59] },
+  ] });
+  assert.deepEqual(notes(g.hitTest(9, 30)), [61]);
+  assert.deepEqual(notes(g.hitTest(8, 85)), [60]);
+  assert.deepEqual(notes(g.hitTest(11, 85)), [60, 62]);
+  assert.deepEqual(notes(g.hitTest(69, 185)), [21]);
+  assert.deepEqual(notes(g.hitTest(314, 85)), [108]);
+});
+
 test('velocity uses full white height and provides threshold inverses', () => {
   const g = geometry();
   assert.equal(g.hitTest(15, 50)[0].normY, 0.5);

@@ -992,60 +992,158 @@ body.view-is-stage.is-pure-stage .workspace-main {
   gap: 8px;
 }
 
-.jukebox-list {
-  max-height: 58dvh;
-  overflow-y: auto;
+dialog:modal,
+dialog::backdrop,
+.jukebox-list,
+.jukebox-filters {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+}
+
+.jukebox-dialog .dialog-form {
+  max-height: 90dvh;
+  gap: 12px;
+  accent-color: var(--accent);
+}
+
+.jukebox-filters {
   display: flex;
-  flex-direction: column;
+  gap: 5px;
+  overflow-x: auto;
+  flex: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  padding-bottom: 4px;
+}
+
+.jukebox-dialog :is(.jukebox-list, .jukebox-filters) button {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--accent);
+  outline-offset: -3px;
+}
+
+.jukebox-dialog .jukebox-filters button {
+  border-radius: 99px;
+  border-color: var(--border-strong);
+  white-space: nowrap;
+  color: var(--text);
+  padding: 7px 9px;
+}
+
+.jukebox-list,
+.jukebox-similar,
+.jukebox-sim-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;
 }
 
-.jukebox-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  border: 1px solid rgba(190, 218, 255, 0.12);
-  background: rgba(14, 20, 32, 0.85);
-  color: var(--text);
+.jukebox-list {
+  max-height: 58dvh;
+  overflow-y: auto;
+  grid-auto-rows: max-content;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.jukebox-dialog .jukebox-list :is(.jukebox-item, .jukebox-sim-play) {
+  display: grid;
   text-align: left;
-  cursor: pointer;
-  transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
-}
-
-.jukebox-item:hover {
-  border-color: rgba(123, 207, 255, 0.45);
-  background: rgba(123, 207, 255, 0.1);
-}
-
-.jukebox-item.is-playing {
-  border-color: var(--accent);
-  background: rgba(217, 174, 102, 0.16);
-}
-
-.jukebox-item__main {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.jukebox-item__main strong {
-  font-size: 0.9rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  align-items: center;
+  background: var(--surface-elevated);
+  border-color: var(--border);
+  color: var(--text);
+  font-size: var(--text-body);
   font-weight: 600;
 }
 
-.jukebox-item__main span {
-  font-size: 0.76rem;
-  color: var(--text-muted);
+.jukebox-dialog .jukebox-list .jukebox-sim-play {
+  background: transparent;
+  border-color: transparent;
+  font-size: var(--text-sm);
+  font-weight: 400;
 }
 
-.jukebox-item__badge {
-  font-size: 0.78rem;
+.jukebox-dialog :is(.jukebox-list, .jukebox-filters) button:is(:hover, .is-playing, [aria-pressed="true"], [aria-expanded="true"]) {
   color: var(--accent-hover);
-  white-space: nowrap;
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.jukebox-list [data-demo-key]::before {
+  content: attr(data-badge);
+  grid-area: 1 / 2 / 3 / 3;
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.jukebox-list [data-demo-key]::after {
+  content: attr(data-detail);
+  grid-area: 2 / 1;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.jukebox-similar,
+.jukebox-sim-row,
+.jukebox-more {
+  grid-column: 1 / -1;
+}
+
+.jukebox-similar {
+  padding: 8px 0 8px 10px;
+  border-left: 2px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  row-gap: 0;
+}
+
+.jukebox-similar h4 {
+  align-self: center;
+  padding: 6px;
+  color: var(--accent-hover);
+  font-size: var(--text-sm);
+}
+
+.jukebox-sim-row {
+  border-top: 1px solid var(--border);
+}
+
+@media (max-height: 500px), (max-width: 520px) {
+  .jukebox-dialog .dialog-form {
+    gap: 6px;
+    padding: 10px;
+  }
+
+  #stage-transport-controls {
+    font-size: var(--text-sm);
+  }
+
+  #stage-transport-seek {
+    width: min(25vw, 160px);
+  }
+}
+
+@media (max-width: 420px) {
+  .jukebox-list [data-demo-key]::before {
+    content: "▶";
+  }
+
+  .jukebox-list .is-playing::before {
+    content: "■";
+  }
 }
 
 /* ---------------- 上下双排全 88 键布局（高音在上 / 低音在下 + 内置花体 Ped.） ---------------- */
@@ -1145,6 +1243,39 @@ body.view-is-stage.is-pure-stage .workspace-main {
   color: #fff6e3;
   border-color: var(--accent);
   background: rgba(217, 174, 102, 0.24);
+}
+
+@media (max-width: 639px) {
+  .piano-dual-shell {
+    padding-inline: 2px;
+  }
+
+  .dual-pedal-bay {
+    flex-direction: column;
+    padding: 1px 4px 1px 0;
+    gap: 3px;
+  }
+
+  .dual-ped-lock {
+    width: 100%;
+    flex: 0 0 32%;
+  }
+
+  .dual-ped-btn {
+    gap: 2px;
+    padding: 0;
+  }
+
+  .piano-dual-shell .piano-key {
+    border-bottom-left-radius: 2px;
+    border-bottom-right-radius: 2px;
+  }
+
+  .piano-dual-shell .piano-key__cap[data-note]::before {
+    font-size: clamp(8px, 2.45vw, 11px);
+    letter-spacing: -0.06em;
+    white-space: nowrap;
+  }
 }
 
 .stage-anchor-cluster {
