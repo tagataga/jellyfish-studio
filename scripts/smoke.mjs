@@ -839,6 +839,45 @@ try {
       await checkLayout(landscape);
     }
   });
+  await check("S8.landscapeToPortraitTopHud", async () => {
+    try {
+      await checkLayout({ width: 915, height: 412 });
+      await page.evaluate(() => {
+        document.querySelector(".stage-quick-pills").scrollLeft = 180;
+      });
+      await checkLayout({ width: 412, height: 915 });
+      await page.evaluate(() => window.dispatchEvent(new Event("orientationchange")));
+      await page.waitForTimeout(360);
+      const stats = await page.evaluate(() => {
+        const hud = document.querySelector(".stage-top-hud").getBoundingClientRect();
+        const topbar = document.querySelector(".topbar").getBoundingClientRect();
+        const pillsWrap = document.querySelector(".stage-quick-pills");
+        const pills = [...pillsWrap.querySelectorAll(":scope > button")];
+        const staffSvg = document.querySelector(".stage-staff-mount .staff-svg")?.getBoundingClientRect();
+        const dockOverflow = [...document.querySelectorAll(".piano-dock__bar button, .piano-dock__bar input")]
+          .filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().right > innerWidth + 1)
+          .map(el => el.id || el.textContent.trim());
+        return {
+          topbarH: Math.round(topbar.height),
+          hudBelowTopbar: hud.top >= topbar.bottom - 1,
+          staffBelowHud: !staffSvg || staffSvg.top >= hud.bottom - 1,
+          pillHeights: [...new Set(pills.map(b => Math.round(b.getBoundingClientRect().height)))],
+          pillTops: [...new Set(pills.map(b => Math.round(b.getBoundingClientRect().top)))],
+          scrollLeft: Math.round(pillsWrap.scrollLeft),
+          dockOverflow,
+        };
+      });
+      assert.ok(stats.topbarH <= 60, `topbar wrapped: ${stats.topbarH}`);
+      assert.equal(stats.hudBelowTopbar, true, "stage-top-hud must not overlap topbar");
+      assert.equal(stats.staffBelowHud, true, "staff SVG must not overlap stage-top-hud");
+      assert.equal(stats.pillHeights.length, 1, `uneven pill heights: ${stats.pillHeights}`);
+      assert.equal(stats.pillTops.length, 1, `uneven pill vertical alignment: ${stats.pillTops}`);
+      assert.equal(stats.scrollLeft, 0, "quick pills scrollLeft should reset after rotation");
+      assert.deepEqual(stats.dockOverflow, [], "dock controls must fit portrait width");
+    } finally {
+      await checkLayout(landscape);
+    }
+  });
   await check("S8.positionOnlyGeometry", async () => {
     await checkLayout(portrait);
     await click('[data-dock-kb-mode="zoom"]');

@@ -155,6 +155,7 @@ body.view-is-stage .jf-ambient-bg {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .brand__mark {
@@ -263,12 +264,15 @@ textarea {
   color: var(--text);
   letter-spacing: -0.02em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .topbar__right {
   display: flex;
   align-items: center;
   gap: 14px;
+  flex-shrink: 0;
 }
 
 .midi-status {
@@ -324,6 +328,8 @@ body.view-is-stage.is-pure-stage .workspace-main {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  flex-shrink: 0;
+  position: relative;
   z-index: 3;
 }
 
@@ -365,11 +371,13 @@ body.view-is-stage.is-pure-stage .workspace-main {
 
 .stage-quick-pills {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
 }
 
@@ -384,6 +392,9 @@ body.view-is-stage.is-pure-stage .workspace-main {
 
 .jf-pill,
 .jf-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: rgba(18, 25, 38, 0.62);
   border: 1px solid rgba(190, 218, 255, 0.14);
   color: var(--text-muted);
@@ -391,10 +402,14 @@ body.view-is-stage.is-pure-stage .workspace-main {
   padding: 5px 11px;
   font-size: 0.78rem;
   line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
-
-
   transition: color 150ms var(--ease), border-color 150ms var(--ease), background-color 150ms var(--ease);
+}
+
+.jf-pill {
+  height: 28px;
 }
 
 .jf-pill:hover,
@@ -419,6 +434,7 @@ body.view-is-stage.is-pure-stage .workspace-main {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -483,16 +499,16 @@ body.view-is-stage.is-pure-stage .workspace-main {
 .stage-staff-glass {
   width: min(640px, 60vw);
   max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
   background: rgba(13, 19, 30, 0.56);
   border: 1px solid rgba(190, 218, 255, 0.12);
   border-radius: 16px;
   padding: 6px 12px 8px;
-
-
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  justify-content: center;
+  justify-content: space-between;
   gap: 4px;
   transition: opacity 220ms var(--ease), transform 220ms var(--ease);
 }
@@ -506,15 +522,17 @@ body.view-is-stage.is-pure-stage .workspace-main {
   flex: 1 1 auto;
   min-height: 0;
   max-height: 220px;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .stage-staff-mount .staff-svg {
-  width: 100%;
-  height: 100%;
-  max-height: 205px;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 100%;
 }
 
 .stage-staff-mount .staff-line {
@@ -599,6 +617,7 @@ body.view-is-stage.is-pure-stage .workspace-main {
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
+  flex-shrink: 0;
   z-index: 3;
   flex-wrap: wrap;
 }
@@ -2780,14 +2799,19 @@ dialog::backdrop {
   .stage-chord-zone {
     flex: none;
   }
+
+  .stage-quick-pills {
+    width: 100%;
+  }
 }
 
 @media (max-width: 720px) {
   .topbar__inner {
     height: auto;
+    min-height: 44px;
     padding: 6px 10px;
     gap: 6px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
 
   .brand__title {
@@ -2831,12 +2855,14 @@ dialog::backdrop {
   }
 
   .stage-quick-pills {
+    width: 100%;
     padding-bottom: 2px;
   }
 
   .jf-pill {
     flex-shrink: 0;
-    padding: 6px 11px;
+    height: 30px;
+    padding: 0 11px;
   }
 
   .stage-center {
@@ -2903,13 +2929,28 @@ dialog::backdrop {
 
   .dock-controls {
     width: 100%;
+    min-width: 0;
     flex-wrap: nowrap;
     justify-content: space-between;
-    gap: 6px;
+    gap: 4px;
+  }
+
+  .dock-controls > * {
+    flex-shrink: 0;
+  }
+
+  .dock-zoom-group {
+    padding: 2px 5px;
+    gap: 4px;
   }
 
   .dock-zoom-group input[type="range"] {
-    width: 66px;
+    width: 52px;
+  }
+
+  .dock-zoom-label {
+    min-width: 34px;
+    font-size: 0.72rem;
   }
 
   .dock-vol-wrap span {
@@ -2917,7 +2958,11 @@ dialog::backdrop {
   }
 
   .dock-vol-wrap input[type="range"] {
-    width: 56px;
+    width: 46px;
+  }
+
+  #dock-collapse-btn {
+    white-space: nowrap;
   }
 
   /* 手机端乐谱底栏单行横向滑动，绝不换行吃掉看谱高度 */
@@ -2997,7 +3042,8 @@ dialog::backdrop {
   }
 
   .jf-pill {
-    padding: 4px 8px;
+    height: 24px;
+    padding: 0 8px;
     font-size: 0.72rem;
     flex-shrink: 0;
   }
@@ -3013,11 +3059,14 @@ dialog::backdrop {
 
   .stage-staff-glass {
     width: min(460px, 56vw);
+    height: 100%;
     padding: 2px 8px 4px;
   }
 
   .stage-staff-mount .staff-svg {
-    max-height: 92px;
+    width: auto;
+    max-width: 100%;
+    max-height: 100%;
   }
 
   .staff-capture-bar {
@@ -3079,6 +3128,12 @@ dialog::backdrop {
   }
 
   .score-stand-bar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .dock-zoom-label {
     display: none;
   }
 }

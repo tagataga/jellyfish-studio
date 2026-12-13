@@ -28,8 +28,21 @@ export function observeLayout({ topbar, dock, keyboard }, keyboardView) {
   let frame = null;
   let orientationTimer;
   let dimensions = "";
+  let lastPortrait = window.innerHeight > window.innerWidth;
+  const resetTransientScroll = () => {
+    if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+    for (const scroller of document.querySelectorAll(".stage-quick-pills, .piano-dock__bar")) {
+      scroller.scrollLeft = 0;
+    }
+  };
   const refresh = () => {
     frame = null;
+    const isPortrait = window.innerHeight > window.innerWidth;
+    if (isPortrait !== lastPortrait) {
+      lastPortrait = isPortrait;
+      keyboardView.applyLayout({ preserveCenter: true, save: false });
+      resetTransientScroll();
+    }
     const bar = topbar.getBoundingClientRect();
     const panel = dock.getBoundingClientRect();
     const keyBounds = keyboard.getBoundingClientRect();
@@ -53,8 +66,12 @@ export function observeLayout({ topbar, dock, keyboard }, keyboardView) {
   const refreshAfterRotation = () => {
     queue();
     window.clearTimeout(orientationTimer);
-    // The dock may reach its final position after the first orientation event.
-    orientationTimer = window.setTimeout(queue, 300);
+    // Android / iOS browsers may settle visualViewport and dock metrics after the first orientation event.
+    orientationTimer = window.setTimeout(() => {
+      keyboardView.applyLayout({ preserveCenter: true, save: false });
+      resetTransientScroll();
+      queue();
+    }, 300);
   };
   const observer = new ResizeObserver(queue);
   for (const item of [topbar, dock, keyboard]) observer.observe(item, { box: "border-box" });
