@@ -18,7 +18,7 @@ try {
   await page.goto(origin);
 
   const results = await page.evaluate(async () => {
-    const { AudioEngine } = await import("/js/core/audio-engine.js");
+    const { AudioEngine, midiToNoteName, sampleWaves, VELOCITY_TIERS } = await import("/js/core/audio-engine.js");
     const manifestResponse = await fetch("/assets/samples/v3-iowa-clean/manifest.json");
     if (!manifestResponse.ok) throw new Error(`采样清单加载失败：HTTP ${manifestResponse.status}`);
     const manifest = await manifestResponse.json();
@@ -27,10 +27,12 @@ try {
     const outputDelay = 0.012;
     const makeContext = (seconds) => new OfflineAudioContext(2, rate * seconds, rate);
 
-    async function loadEngine(context, samples) {
+    async function loadEngine(context, samples, tier = "full") {
       const engine = new AudioEngine({ context });
+      engine.tier = tier;
       const loaded = await engine.loadLocalSamples(samples);
-      if (loaded !== samples.length) throw new Error(`采样加载 ${loaded}/${samples.length}`);
+      const expected = tier === "full" ? samples.length : sampleWaves(samples, tier).flat().length;
+      if (loaded !== expected) throw new Error(`采样加载 ${loaded}/${expected}`);
       return engine;
     }
 
@@ -46,6 +48,42 @@ try {
         for (let i = first; i < last; i++) sum += channel[i] ** 2;
       }
       return Math.sqrt(sum / ((last - first) * pcm.length));
+    }
+
+    async function keyboardLevels() {
+      const rows = [];
+      // 两级压缩器从冷启动恢复到静音稳态后再触键，避免起始增益包络扭曲短音的相对电平。
+      const at = 1;
+      const start = at + outputDelay;
+      for (const tier of ["full", "lean"]) {
+        const bank = await loadEngine(makeContext(1), manifest, tier);
+        for (const velocity of [0.30, VELOCITY_TIERS.ppMax, 0.62, VELOCITY_TIERS.ffMin, 0.92]) {
+          const keys = [];
+          for (let midi = 21; midi <= 108; midi++) {
+            // 仅共享解码结果。逐音重建输出链，隔离无制音器高音、混响尾音与压缩器释放。
+            const context = makeContext(at + 0.32);
+            const engine = new AudioEngine({ context });
+            engine.tier = tier;
+            engine.sampleLayerBanks = bank.sampleLayerBanks;
+            engine.sampleSettings = bank.sampleSettings;
+            engine.blackKeyGains = bank.blackKeyGains;
+            engine.samplesLoaded = bank.samplesLoaded;
+            engine.setSpace("dry");
+            engine.noteOn(midi, velocity, at);
+            const pcm = channels(await context.startRendering());
+            const db = 20 * Math.log10(rms(pcm, start, start + 0.3));
+            let peak = 0;
+            for (const channel of pcm) {
+              for (let i = Math.round(start * rate); i < Math.round((start + 0.3) * rate); i++) {
+                peak = Math.max(peak, Math.abs(channel[i]));
+              }
+            }
+            keys.push({ midi, name: midiToNoteName(midi), db, peak });
+          }
+          rows.push({ tier, velocity, keys });
+        }
+      }
+      return rows;
     }
 
     async function softTails() {
@@ -228,7 +266,8 @@ try {
     const fast = await fastPassage();
     const pedal = [];
     for (const depth of [0, 0.45, 1]) pedal.push(await halfPedal(depth));
-    return { fast, pedal, partial: await partialBank(), dynamics: await dynamics(), chords: await fullChords(), tails: await softTails() };
+    return { fast, pedal, partial: await partialBank(), dynamics: await dynamics(), chords: await fullChords(),
+      tails: await softTails(), levels: await keyboardLevels() };
   });
 
   const { fast, pedal, partial } = results;
@@ -261,6 +300,43 @@ try {
   const maxRate = Math.fround(2 ** (3 / 12));
   assert.ok(partial.keys.flatMap(({ rates }) => rates).every((rate) => rate >= minRate && rate <= maxRate),
     "采样变调须在 ±3 个半音内");
+
+  const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  const failures = [];
+  const previous = new Map();
+  if (process.argv.includes("--details")) console.log("tier,velocity,midi,note,rms_dbfs,peak,neighbor_delta_db");
+  for (const { tier, velocity, keys } of results.levels) {
+    const black = keys.filter(key => key.name.includes("#"));
+    const white = keys.filter(key => !key.name.includes("#"));
+    assert.equal(white.length, 52);
+    assert.equal(black.length, 36);
+    assert.ok(keys.every(key => Number.isFinite(key.db) && key.peak > 0 && key.peak <= 1),
+      `${tier} v=${velocity} 每键须有有效电平且不削波`);
+    for (const key of black) {
+      const i = key.midi - 21;
+      key.delta = key.db - (keys[i - 1].db + keys[i + 1].db) / 2;
+      const id = `${tier} ${key.name}`;
+      if (key.db <= previous.get(id)) failures.push(`${id} v=${velocity} 加力时响度未上升`);
+      previous.set(id, key.db);
+    }
+    if (process.argv.includes("--details")) {
+      for (const { midi, name, db, peak, delta } of keys) {
+        console.log([tier, velocity, midi, name, db, peak, delta].join(","));
+      }
+    }
+    const blackDb = mean(black.map(key => key.db));
+    const whiteDb = mean(white.map(key => key.db));
+    const bias = blackDb - whiteDb;
+    const local = mean(black.map(key => key.delta));
+    black.sort((a, b) => a.delta - b.delta);
+    const describe = key => `${key.name}(${key.midi}) ${key.delta.toFixed(3)}`;
+    console.log(`${tier} v=${velocity} 黑/白 ${blackDb.toFixed(3)}/${whiteDb.toFixed(3)} dBFS，黑−白 ${bias.toFixed(3)} dB，` +
+      `邻差均值 ${local.toFixed(3)} dB，最低三键 ${black.slice(0, 3).map(describe).join(", ")}，最高 ${describe(black.at(-1))} dB`);
+    if (Math.abs(bias) > 0.5 || Math.abs(local) > 0.5 || black.some(key => Math.abs(key.delta) > 1.5)) {
+      failures.push(`${tier} v=${velocity}`);
+    }
+  }
+  assert.deepEqual(failures, [], "黑键相对左右白键的均值偏差须 ≤ 0.5 dB，单键偏差须 ≤ 1.5 dB");
 } finally {
   await browser.close();
 }

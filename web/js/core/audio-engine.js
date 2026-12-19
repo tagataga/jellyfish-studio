@@ -13,6 +13,11 @@ export const PEDAL_ZONES = Object.freeze({ damp: 0.15, free: 0.75 });
 const VOICE_STEAL_FADE = 0.025;
 const MIN_FADE = 0.015;
 const OPEN_DAMPER_CUTOFF = 18500;
+const SAMPLE_WINDOW = 0.3;
+const VELOCITY_STEPS = 100;
+const RUMBLE_Q = -3;
+const rumbleCutoff = (midi, tuningA4) => midiToFreq(midi, tuningA4) * 0.5;
+const samplePan = midi => ((midi - 21) / 87 - 0.5) * 0.42;
 const SAMPLE_LAYERS = [
   { layer: "pp", calibration: 12.5, velocity: VELOCITY_TIERS.ppMax - 0.09 },
   { layer: "mf", calibration: 2.35, velocity: (VELOCITY_TIERS.ppMax + VELOCITY_TIERS.ffMin) / 2 },
@@ -23,7 +28,7 @@ const SAMPLE_LAYERS = [
 // 按音域柔和修整离群电平，保留录音的力度层差异和高音自然衰减。
 export function measurePianoSample(buffer, midi, layer, gainDb = 0) {
   const rate = buffer.sampleRate;
-  const frames = Math.min(buffer.length, Math.round(rate * 0.3));
+  const frames = Math.min(buffer.length, Math.round(rate * SAMPLE_WINDOW));
   const left = buffer.getChannelData(0);
   const right = buffer.getChannelData(buffer.numberOfChannels - 1);
   let energy = 0;
@@ -118,6 +123,112 @@ export function resolveSampleMix(banks, midi, velocity, tuningA4 = 440) {
     if (!isMultiLayer && part.layer === "mf") part.calibration = 2.45;
   }
   return { mix, isMultiLayer };
+}
+
+function mixPowerFactor(mix, settings) {
+  if (mix.length !== 2) return 1;
+  const [mf, other] = mix[0].layer === "mf" ? mix : [mix[1], mix[0]];
+  const correlation = settings.get(other.buffer).correlations.get(mf.buffer) ?? 0;
+  // 等功率混音的交叉项。最深的相消也限制在约 +4 dB 补偿内。
+  return Math.max(0.4, 1 + 2 * mf.weight * other.weight * correlation);
+}
+
+// 保留旧录音 trim 作为白键基准。另从实际播放起点量 300ms，按目标键移调，
+// 模拟基频一半处的高通与立体声声像。缓冲只用于加载期的能量和交叉项计算。
+function attackSignal({ buffer, playbackRate, sampleGain }, midi, offset) {
+  const rate = buffer.sampleRate;
+  const first = Math.round(offset * rate);
+  const frames = Math.round(rate * SAMPLE_WINDOW);
+  const signal = new Float32Array(2 * frames);
+  const w = 2 * Math.PI * rumbleCutoff(midi) / rate;
+  const alpha = Math.sin(w) / (2 * 10 ** (RUMBLE_Q / 20));
+  const a1 = -2 * Math.cos(w) / (1 + alpha);
+  const a2 = (1 - alpha) / (1 + alpha);
+  const b0 = (1 + Math.cos(w)) / (2 * (1 + alpha));
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    let prev = 0, older = 0;
+    for (let i = 0; i < frames; i++) {
+      const pos = first + i * playbackRate;
+      const j = Math.floor(pos);
+      if (j + 1 >= data.length) break;
+      const input = data[j] + (data[j + 1] - data[j]) * (pos - j);
+      const state = input - a1 * prev - a2 * older;
+      signal[ch * frames + i] = sampleGain * b0 * (state - 2 * prev + older);
+      older = prev;
+      prev = state;
+    }
+  }
+  if (buffer.numberOfChannels === 2) {
+    const pan = samplePan(midi);
+    const angle = Math.abs(pan) * Math.PI / 2;
+    const near = pan > 0 ? frames : 0;
+    const far = frames - near;
+    const cross = Math.sin(angle), direct = Math.cos(angle);
+    for (let i = 0; i < frames; i++) {
+      signal[near + i] += cross * signal[far + i];
+      signal[far + i] *= direct;
+    }
+  }
+  return signal;
+}
+
+function dot(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
+  return sum;
+}
+
+function keyLevels(banks, settings, midi) {
+  const signals = {};
+  const power = {}, cross = {};
+  for (const { layer } of SAMPLE_LAYERS) {
+    const part = lookupSampleLayer(banks[layer], midi);
+    if (!part) continue;
+    const signal = attackSignal(part, midi, settings.get(part.buffer).offset);
+    signals[layer] = signal;
+    power[layer] = dot(signal, signal);
+  }
+  if (!signals.mf) return null;
+  for (const layer of ["pp", "ff"]) {
+    if (signals[layer]) cross[layer] = dot(signals.mf, signals[layer]);
+  }
+  // 共用实际选层、缺层回退与相消补偿。公共力度包络在同力度比较中抵消。
+  return Float32Array.from({ length: VELOCITY_STEPS + 1 }, (_, i) => {
+    const { mix } = resolveSampleMix(banks, midi, i / VELOCITY_STEPS);
+    let energy = 0, product = 1;
+    for (const { layer, weight, calibration } of mix) {
+      const gain = weight * calibration;
+      energy += gain * gain * power[layer];
+      product *= gain;
+    }
+    if (mix.length === 2) energy += 2 * product * cross[mix[0].layer === "pp" ? "pp" : "ff"];
+    return 10 * Math.log10(energy / mixPowerFactor(mix, settings));
+  });
+}
+
+async function buildBlackKeyGains(banks, settings) {
+  const levels = new Map();
+  const gains = new Map();
+  // 手机上分片让出主线程，整张表完成后再切换，避免演奏中途只校准部分琴键。
+  let start = performance.now();
+  for (let midi = 21; midi <= 108; midi++) {
+    levels.set(midi, keyLevels(banks, settings, midi));
+    if (performance.now() - start >= 6) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      start = performance.now();
+    }
+  }
+  for (const [midi, curve] of levels) {
+    if (!NOTE_NAMES_SHARP[midi % 12].includes("#")) continue;
+    const left = levels.get(midi - 1), right = levels.get(midi + 1);
+    if (!curve || !left || !right) continue;
+    gains.set(midi, curve.map((db, i) => {
+      const delta = (left[i] + right[i]) / 2 - db;
+      return 10 ** (Math.max(-4, Math.min(4, delta)) / 20);
+    }));
+  }
+  return gains;
 }
 
 function damperPosition(depth) {
@@ -287,6 +398,7 @@ export class PianoAudioEngine extends EventTarget {
       ff: new Map(),
     };
     this.sampleSettings = new WeakMap();
+    this.blackKeyGains = new Map();
     this.sampleLayerBanks = {
       pp: [],
       mf: [],
@@ -606,6 +718,7 @@ export class PianoAudioEngine extends EventTarget {
         };
         await Promise.all(Array.from({ length: Math.min(4, wave.length) }, worker));
       }
+      this.blackKeyGains = await buildBlackKeyGains(this.sampleLayerBanks, this.sampleSettings);
       return this.getLoadedLayerSummary().total;
     })();
     try {
@@ -772,25 +885,25 @@ export class PianoAudioEngine extends EventTarget {
     const registerComp = 1.0 + (pitchNorm > 0.72 ? (pitchNorm - 0.72) * 0.75 : 0);
     const voiceGain = ctx.createGain();
     const dynEnv = Math.pow(vel, isMultiLayer ? 1.12 : 1.32);
-    let peakGain = registerComp * dynEnv;
-    if (mix.length === 2) {
-      const [mf, other] = mix[0].layer === "mf" ? mix : [mix[1], mix[0]];
-      const correlation = this.sampleSettings.get(other.buffer).correlations.get(mf.buffer) ?? 0;
-      // 等功率混音的交叉项。最深的相消也限制在约 +4 dB 补偿内。
-      peakGain /= Math.sqrt(Math.max(0.4, 1 + 2 * mf.weight * other.weight * correlation));
+    let peakGain = registerComp * dynEnv / Math.sqrt(mixPowerFactor(mix, this.sampleSettings));
+    const curve = this.blackKeyGains.get(midi);
+    if (curve) {
+      const pos = vel * VELOCITY_STEPS;
+      const i = Math.floor(pos);
+      peakGain *= curve[i] + (curve[Math.ceil(pos)] - curve[i]) * (pos - i);
     }
     voiceGain.gain.setValueAtTime(0.0005, now);
     voiceGain.gain.linearRampToValueAtTime(peakGain, now + 0.004 - vel * 0.002);
 
-    const output = this._connectVoice(toneFilter, voiceGain, (pitchNorm - 0.5) * 0.42);
+    const output = this._connectVoice(toneFilter, voiceGain, samplePan(midi));
 
     const nodes = [];
     let duration = 0;
     // 滤除基频以下的采样底噪，避免低通制音后底噪主导尾音。
     const rumbleFilter = ctx.createBiquadFilter();
     rumbleFilter.type = "highpass";
-    rumbleFilter.frequency.value = midiToFreq(midi, this.tuningA4) * 0.5;
-    rumbleFilter.Q.value = -3;
+    rumbleFilter.frequency.value = rumbleCutoff(midi, this.tuningA4);
+    rumbleFilter.Q.value = RUMBLE_Q;
     rumbleFilter.connect(toneFilter);
     for (const part of mix) {
       const src = ctx.createBufferSource();

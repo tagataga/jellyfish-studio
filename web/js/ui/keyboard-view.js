@@ -459,7 +459,7 @@ export class PianoKeyboardView {
     for (const hit of hits) {
       if (held.has(hit.midi)) continue;
       held.set(hit.midi, time);
-      this.pointerVisuals.set(source + ":" + hit.midi, hit);
+      if (this.leverVelocityEnabled) this.pointerVisuals.set(source + ":" + hit.midi, hit);
       this.controller.press(hit.midi, this.leverVelocityEnabled ? hit.vel : 0.68, source);
     }
   }
@@ -492,8 +492,7 @@ export class PianoKeyboardView {
 
   _hits(e, previous) {
     if (this.visibleX && (e.clientX < this.visibleX[0] || e.clientX >= this.visibleX[1])) return [];
-    const hits = this.geometry.hitTest(e.clientX, e.clientY, previous, e.timeStamp);
-    return this.splitKeyEnabled ? hits : hits.slice(0, 1);
+    return this.geometry.hitTest(e.clientX, e.clientY, previous, e.timeStamp, this.splitKeyEnabled);
   }
 
   /* ---------------- 88 键极简全景导览条（Minimap Scrubber） ---------------- */

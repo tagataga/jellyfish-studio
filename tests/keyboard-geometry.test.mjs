@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BLACK_H, BLACK_W, BLACK_KEY_OFFSETS,
+  BLACK_H, BLACK_W, BLACK_KEY_OFFSETS, VELOCITY_TIERS,
   KeyboardGeometry, normYAtVelocity, velocityAtNormY,
 } from '../web/js/core/keyboard-geometry.js';
 
@@ -74,6 +74,43 @@ test('velocity uses full white height and provides threshold inverses', () => {
   for (const vel of [0.45, 0.80]) {
     assert.ok(Math.abs(velocityAtNormY(normYAtVelocity(vel)) - vel) < 1e-9);
   }
+});
+
+test('black and white keys share the full curve at equal relative depths', () => {
+  const g = geometry();
+  const tier = vel => vel < VELOCITY_TIERS.ppMax ? 'pp' : vel > VELOCITY_TIERS.ffMin ? 'ff' : 'mf';
+  for (const [depth, expected] of [[0, 'pp'], [0.25, 'pp'], [0.5, 'mf'], [0.9, 'ff'], [0.999, 'ff']]) {
+    const [white] = g.hitTest(15, 100 * depth);
+    const [black] = g.hitTest(92.5, 100 * BLACK_H * depth);
+    assert.equal(black.midi, 61);
+    assert.ok(Math.abs(black.normY - depth) < 1e-12);
+    assert.ok(Math.abs(black.vel - white.vel) < 1e-12);
+    assert.equal(tier(black.vel), expected);
+  }
+  assert.equal(g.hitTest(92.5, 63)[0].normY, BLACK_H);
+});
+
+test('black/white pairs interpolate continuously across both edges, only when enabled', () => {
+  const g = geometry();
+  for (const [edge, direction] of [[62.5, 1], [122.5, -1]]) {
+    for (const distance of [-14, -7, 0, 7, 14]) {
+      const x = edge + direction * distance;
+      const [a, b] = g.hitTest(x, 56.7);
+      const expected = 0.567 + (0.9 - 0.567) * (distance + 14) / 28;
+      assert.ok(Math.abs(a.normY - expected) < 1e-12);
+      assert.equal(a.normY, b.normY);
+      assert.equal(a.vel, b.vel);
+      assert.equal(a.vel, velocityAtNormY(a.normY));
+      const single = g.hitTest(x, 56.7, undefined, 0, false);
+      assert.equal(single.length, 1);
+      assert.ok(Math.abs(single[0].normY - (a.midi === 61 ? 0.9 : 0.567)) < 1e-12);
+    }
+  }
+  const held = new Map([[61, 10]]);
+  assert.deepEqual(notes(g.hitTest(120, 56.7, held, 54)), [61]);
+  assert.deepEqual(notes(g.hitTest(120, 56.7, held, 55)), [61, 62]);
+  assert.equal(g.hitTest(142, 50, new Set([61, 62]))[0].normY, 0.5);
+  assert.equal(geometry([64, 65]).hitTest(100, 50)[0].normY, 0.5);
 });
 
 test('white/white seam uses distinct enter and exit thresholds', () => {

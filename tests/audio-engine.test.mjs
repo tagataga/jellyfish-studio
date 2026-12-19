@@ -28,6 +28,49 @@ test("sample preparation keeps the hammer lead-in and bounds gain correction to 
   assert.equal(measurePianoSample(soft, 27, "pp", 6).gain, 10 ** (12 / 20));
 });
 
+async function calibratedTriplet(t, blackAmplitude) {
+  const samples = [60, 61, 62].map((midi, i) => ({
+    name: ["C4", "C#4", "D4"][i], layer: "mf", url: String(midi),
+  }));
+  t.mock.method(globalThis, "fetch", async url => ({ ok: true, arrayBuffer: async () => Number(url) }));
+  const context = {
+    state: "running",
+    async decodeAudioData(midi) {
+      const delay = midi === 61 ? 36 : 3;
+      const amplitude = [0.08, blackAmplitude, 0.125][midi - 60];
+      const pcm = Float32Array.from({ length: 350 }, (_, i) =>
+        i < delay ? 0 : amplitude * Math.cos(Math.PI * (i - delay) / 2));
+      return { sampleRate: 1000, length: pcm.length, numberOfChannels: 1, getChannelData: () => pcm };
+    },
+  };
+  const engine = new PianoAudioEngine({ context });
+  engine.tier = "full";
+  t.mock.method(engine, "ensureContext", () => context);
+  await engine.loadLocalSamples(samples);
+  return engine;
+}
+
+test("black-key calibration follows both white neighbors after lead-in, without changing shared samples", async t => {
+  const engine = await calibratedTriplet(t, 0.05);
+  const gains = new Map(engine.sampleLayerBanks.mf.map(({ midi, sampleGain }) => [midi, sampleGain]));
+  const target = Math.sqrt(0.08 * gains.get(60) * 0.125 * gains.get(62));
+  const correction = engine.blackKeyGains.get(61)[62];
+  assert.ok(Math.abs(correction * 0.05 * gains.get(61) - target) < 0.001);
+  for (const { midi, buffer, sampleGain } of engine.sampleLayerBanks.mf) {
+    assert.equal(sampleGain, measurePianoSample(buffer, midi, "mf").gain);
+  }
+  assert.equal(engine.blackKeyGains.has(60), false);
+  assert.equal(engine.blackKeyGains.has(62), false);
+});
+
+for (const [amplitude, limit] of [[0.001, 4], [0.9, -4]]) {
+  test(`black-key correction is bounded at ${limit} dB even when sample trim saturates`, async t => {
+    const engine = await calibratedTriplet(t, amplitude);
+    const curve = engine.blackKeyGains.get(61);
+    assert.ok(curve.every(gain => Math.abs(20 * Math.log10(gain) - limit) < 1e-5));
+  });
+}
+
 test("crossfade analysis aligns transposed recordings and distinguishes inverted phase", () => {
   const base = recording(i => Math.cos(i * 0.09));
   const shifted = recording(i => -Math.cos((i - 10) * 0.18));

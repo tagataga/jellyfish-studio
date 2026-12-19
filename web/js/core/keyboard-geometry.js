@@ -48,25 +48,24 @@ export class KeyboardGeometry {
   }
 
   // A Map carries per-pointer onset timestamps; a Set carries membership only.
-  hitTest(x, y, prevSet, now) {
+  hitTest(x, y, prevSet, now, splitKey = true) {
     for (const { left, top, width, height, whites, pad, whiteWidth, blackBySeam, seamScale } of this.tracks) {
       if (!(x >= left && x < left + width && y >= top && y < top + height)) continue;
       const col = Math.floor((x - left) / whiteWidth);
       const i = col - pad;
       if (i < 0 || i >= whites.length) continue;
-      const normY = (y - top) / height;
-      const vel = velocityAtNormY(normY);
-      const leftBlack = normY < BLACK_H ? blackBySeam.get(col) : undefined;
-      const rightBlack = normY < BLACK_H ? blackBySeam.get(col + 1) : undefined;
+      const whiteY = (y - top) / height;
+      const leftBlack = whiteY < BLACK_H ? blackBySeam.get(col) : undefined;
+      const rightBlack = whiteY < BLACK_H ? blackBySeam.get(col + 1) : undefined;
       const xInBlack = (key) => key && x >= key.left && x < key.right;
       const blackOnLeft = xInBlack(leftBlack);
       const black = blackOnLeft ? leftBlack : xInBlack(rightBlack) ? rightBlack : undefined;
       const primary = black?.midi ?? whites[i];
-      const hits = [{ midi: primary, vel, normY }];
+      const blackY = (y - top) / (height * BLACK_H);
       let neighbor;
       let best = Infinity;
       const consider = (midi, edge, blackPair) => {
-        if (midi === undefined) return;
+        if (!splitKey || midi === undefined) return;
         const distance = Math.abs(x - edge);
         const held = prevSet?.has(primary) && prevSet.has(midi);
         if (distance >= best || distance > pairLimit(blackPair, whiteWidth, held, seamScale)) return;
@@ -86,6 +85,15 @@ export class KeyboardGeometry {
         consider(leftBlack?.midi ?? whites[i - 1], leftBlack?.right ?? left + col * whiteWidth, Boolean(leftBlack));
         consider(rightBlack?.midi ?? whites[i + 1], rightBlack?.left ?? left + (col + 1) * whiteWidth, Boolean(rightBlack));
       }
+      let normY = black ? blackY : whiteY;
+      if (neighbor !== undefined && (black || !WHITE_PC.has(neighbor % 12))) {
+        // 两音共享落指力度。横跨进入区时从白键深度过渡到黑键深度，迟滞区保持端点值。
+        const fraction = Math.min(1, best / pairLimit(true, whiteWidth, false, seamScale));
+        const weight = (1 + (black ? fraction : -fraction)) / 2;
+        normY = whiteY + (blackY - whiteY) * weight;
+      }
+      const vel = velocityAtNormY(normY);
+      const hits = [{ midi: primary, vel, normY }];
       if (neighbor !== undefined) hits.push({ midi: neighbor, vel, normY });
       return hits;
     }
