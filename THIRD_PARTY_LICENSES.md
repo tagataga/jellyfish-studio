@@ -10,7 +10,7 @@ To reproduce the bank, cache the listed pp AIFFs in `.cache/iowa-mis/` and run `
 
 ## ASAP Dataset 示范 MIDI
 
-[ASAP Dataset](https://github.com/fosfrancesco/asap-dataset)，Francesco Foscarin、Andrew McLeod、Philippe Rigaux、Florent Jacquemard、Masahiko Sakai；[数据集论文](https://doi.org/10.5281/zenodo.4245490)。[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)；示范曲非商业使用，MIDI 内容未改、仅重命名。逐文件来源及校验值在 `scripts/fetch_demo_midis.py`，网页输出已经包含 `web/assets/demos/ATTRIBUTION.txt`。项目代码的 MIT 许可不改变示范文件的原许可。
+[ASAP Dataset](https://github.com/fosfrancesco/asap-dataset)，Francesco Foscarin、Andrew McLeod、Philippe Rigaux、Florent Jacquemard、Masahiko Sakai；[数据集论文](https://doi.org/10.5281/zenodo.4245490)。[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)；示范曲非商业使用，MIDI 内容未改、仅重命名。逐文件来源及校验值在 `scripts/fetch_demo_midis.py`，网页输出已经包含 `web/assets/demos/ATTRIBUTION.txt`。项目代码的 MITNC-1.0 许可不改变示范文件的原许可。
 
 ## PDF.js
 
@@ -18,4 +18,4 @@ Mozilla Foundation，PDF.js 3.11.174，Apache-2.0；见[上游许可](https://gi
 
 ## Jellyfish Studio
 
-项目代码：[MIT](LICENSE)。不包含用户自行导入的本地 PDF 或 MIDI 的权利。
+项目代码：[MITNC-1.0](LICENSE)。不包含用户自行导入的本地 PDF 或 MIDI 的权利。

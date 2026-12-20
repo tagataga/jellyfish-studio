@@ -1,6 +1,7 @@
 {
   "name": "jellyfish-studio",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "scripts": {
     "verify": "node scripts/verify.mjs",

@@ -1041,7 +1041,7 @@ try {
       await isolated.locator("#open-settings-btn").click();
       assert.equal(await setting("leverVelocity").isChecked(),true);
       assert.equal(await setting("velocityHints").isChecked(),true);
-      assert.match(await isolated.locator("#settings-dialog").textContent(),/Apache-2\.0.*MIT/s);
+      assert.match(await isolated.locator("#settings-dialog").textContent(),/Apache-2\.0.*MITNC-1\.0/s);
       assert.deepEqual(uiErrors,[]);
     } finally {
       await isolated.close();

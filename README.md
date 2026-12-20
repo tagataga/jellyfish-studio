@@ -8,7 +8,9 @@
 
 [**🎹 Launch Live Studio / 立即打开在线演奏台 →**](https://jellyfish-piano-studio.pages.dev/)
 
-`Web Audio · Web MIDI` &nbsp;·&nbsp; `88-Key Steinway B Samples` &nbsp;·&nbsp; `Offline PWA` &nbsp;·&nbsp; `Zero Build` &nbsp;·&nbsp; `MIT License`
+`Web Audio · Web MIDI` &nbsp;·&nbsp; `88-Key Steinway B Samples` &nbsp;·&nbsp; `Offline PWA` &nbsp;·&nbsp; `Zero Build` &nbsp;·&nbsp; `MITNC-1.0 License`
+
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
 </div>
 
@@ -81,5 +83,5 @@ Only verified static assets inside `web/` are published:
 
 ## 📄 Licenses & Credits / 许可与致谢
 
-- **Code**: Released under the [MIT License](LICENSE).
+- **Code**: Released under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).
 - **Third-Party Assets**: See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for attribution and license terms covering the **University of Iowa Musical Instrument Samples** (Steinway B), **ASAP Dataset** demo MIDIs (`CC BY-NC-SA 4.0`), and **PDF.js** (`Apache-2.0`). User-imported local PDFs and MIDI files remain under their respective owners' rights.

@@ -1,5 +1,5 @@
 const SCOPE = new URL(self.registration.scope);
-const SHELL_CACHE = "jf-shell-rotate-fix-v7";
+const SHELL_CACHE = "jf-shell-mitnc-v8";
 const MEDIA_CACHE = "jf-samples-v3-iowa-clean";
 const OLD_CACHE = /^(?:jf-shell-|jf-samples-v|jellyfish-shell-v|fp30x-steinway-samples-v)/;
 const REL_ASSETS = [
