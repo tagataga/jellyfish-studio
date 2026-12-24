@@ -1,5 +1,5 @@
 const SCOPE = new URL(self.registration.scope);
-const SHELL_CACHE = "jf-shell-mitnc-v8";
+const SHELL_CACHE = "jf-shell-mitnc-v9";
 const MEDIA_CACHE = "jf-samples-v3-iowa-clean";
 const OLD_CACHE = /^(?:jf-shell-|jf-samples-v|jellyfish-shell-v|fp30x-steinway-samples-v)/;
 const REL_ASSETS = [
@@ -94,13 +94,17 @@ self.addEventListener("install", event => {
 
 async function cacheFirst(request, cache) {
   const hit = await cache.match(request);
-  if (hit) return hit;
+  if (hit) return { response: hit, cached: true };
   const response = await fetch(request);
+  let cached = false;
   if (response.status === 200 && response.type !== "opaque" && !response.redirected &&
       !response.headers.get("Content-Type")?.includes("text/html")) {
-    await cache.put(request, response.clone()).catch(() => {});
+    try {
+      await cache.put(request, response.clone());
+      cached = true;
+    } catch { /* A failed write must not prevent on-demand playback. */ }
   }
-  return response;
+  return { response, cached };
 }
 
 let warming;
@@ -111,18 +115,28 @@ async function warmMedia() {
   if (!manifest) return;
   const rows = await manifest.json();
   if (!Array.isArray(rows) || rows.length === 0) return;
+  const marker = new Request(absolute(`./.warm-${MEDIA_CACHE}`));
+  const signature = JSON.stringify([rows, DEMO_ASSETS]);
+  const previous = await cache.match(marker);
+  if (previous && await previous.text() === signature) return;
+
   const paths = rows.map(row => row?.url);
   if (paths.some(name => typeof name !== "string" || !AUDIO_PATH.test(name)) ||
       new Set(paths).size !== paths.length) return;
   paths.push(...DEMO_ASSETS);
   let cursor = 0;
+  let complete = true;
   await Promise.all(Array.from({ length: 4 }, async () => {
     while (cursor < paths.length) {
       const request = new Request(absolute(paths[cursor++]));
       // Retry missing media on a later online page load, without blocking activation.
-      try { await cacheFirst(request, cache); } catch { /* may be offline */ }
+      try {
+        const { cached } = await cacheFirst(request, cache);
+        if (!cached) complete = false;
+      } catch { complete = false; }
     }
   }));
+  if (complete) await cache.put(marker, new Response(signature));
 }
 
 function ensureWarm() {
@@ -167,7 +181,10 @@ self.addEventListener("fetch", event => {
       !url.pathname.startsWith(SCOPE.pathname)) return;
   const relative = url.pathname.slice(SCOPE.pathname.length);
   if (AUDIO_PATH.test(relative) || MIDI_PATH.test(relative)) {
-    if (!request.headers.has("range")) event.respondWith(caches.open(MEDIA_CACHE).then(cache => cacheFirst(request, cache)));
+    if (!request.headers.has("range")) {
+      event.respondWith(caches.open(MEDIA_CACHE).then(cache => cacheFirst(request, cache))
+        .then(({ response }) => response));
+    }
     return;
   }
   if (request.mode === "navigate" && (relative === "" || relative === "index.html")) {

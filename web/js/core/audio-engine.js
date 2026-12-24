@@ -411,6 +411,8 @@ export class PianoAudioEngine extends EventTarget {
     this.samplesLoaded = false;
     this._loadingPromise = null;
     this.lastDynamicLayer = "mf";
+    this.backgrounded = false;
+    this.suspendTimer = null;
     this.clockTimer = null;
     this.clockRecovering = false;
     this.clockRetryAfter = 0;
@@ -424,12 +426,14 @@ export class PianoAudioEngine extends EventTarget {
     if (!this.ctx) {
       const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
       this.ctx = new AudioCtx();
+      // The sample manifest can finish loading after the page has been hidden.
+      if (this.backgrounded) this.suspendForBackground();
     }
     if (!this.masterGain) {
       if (!("startRendering" in this.ctx)) {
         this.ctx.onstatechange = () => {
           this._emitStatus();
-          if (!this.clockRecovering &&
+          if (!this.backgrounded && !this.clockRecovering &&
               (this.ctx.state === "interrupted" || this.ctx.state === "suspended")) {
             this.ensureRunning();
           }
@@ -556,7 +560,49 @@ export class PianoAudioEngine extends EventTarget {
     }
   }
 
+  needsResume() {
+    return !this.ctx || this.ctx.state !== "running";
+  }
+
+  cancelClockWatch() {
+    clearTimeout(this.clockTimer);
+    this.clockTimer = null;
+  }
+
+  cancelPendingSuspend() {
+    clearTimeout(this.suspendTimer);
+    this.suspendTimer = null;
+  }
+
+  suspendForBackground() {
+    this.backgrounded = true;
+    this.cancelClockWatch();
+    this.cancelPendingSuspend();
+    if (!this.ctx || this.ctx.state === "closed" || "startRendering" in this.ctx) return;
+
+    const suspendNow = () => {
+      if (!this.backgrounded || !this.ctx || this.ctx.state !== "running") return;
+      this.ctx.suspend().catch(() => {});
+    };
+    if (this.activeVoices.size > 0) {
+      this.allNotesOff({ fadeSec: 0.015 });
+      this.suspendTimer = setTimeout(() => {
+        this.suspendTimer = null;
+        suspendNow();
+      }, 25);
+    } else {
+      suspendNow();
+    }
+  }
+
+  resumeFromBackground() {
+    this.backgrounded = false;
+    this.cancelPendingSuspend();
+    if (this.ctx && this.ctx.state !== "closed") this.ensureRunning();
+  }
+
   ensureRunning() {
+    if (this.backgrounded) return this.ctx;
     const ctx = this.ensureContext();
     if (ctx.state === "running") {
       this.watchClock();
@@ -569,26 +615,26 @@ export class PianoAudioEngine extends EventTarget {
 
   watchClock() {
     const ctx = this.ctx;
-    if (!ctx || ctx.state !== "running" || "startRendering" in ctx ||
+    if (this.backgrounded || !ctx || ctx.state !== "running" || "startRendering" in ctx ||
         this.clockTimer !== null || this.clockRecovering ||
         performance.now() < this.clockRetryAfter) return;
 
     const start = ctx.currentTime;
     this.clockTimer = setTimeout(() => {
       this.clockTimer = null;
-      if (ctx !== this.ctx || ctx.state !== "running") return;
+      if (this.backgrounded || ctx !== this.ctx || ctx.state !== "running") return;
       this.clockDelta = ctx.currentTime - start;
       if (this.clockDelta === 0) void this.recoverClock(ctx);
     }, 500);
   }
 
   async recoverClock(ctx) {
-    if (this.clockRecovering) return;
+    if (this.backgrounded || this.clockRecovering) return;
     this.clockRecovering = true;
     this.clockRecoveries++;
     try {
       await ctx.suspend();
-      if (ctx === this.ctx && ctx.state !== "closed") await ctx.resume();
+      if (!this.backgrounded && ctx === this.ctx && ctx.state !== "closed") await ctx.resume();
       this.clockError = null;
     } catch (error) {
       this.clockError = error.name;
@@ -603,6 +649,7 @@ export class PianoAudioEngine extends EventTarget {
   }
 
   enterPerformance() {
+    if (this.backgrounded) return;
     const ctx = this.ensureRunning();
     const silent = ctx.createBufferSource();
     silent.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
@@ -730,6 +777,7 @@ export class PianoAudioEngine extends EventTarget {
   }
 
   noteOn(midi, velocity = 0.78, when, source = null) {
+    if (this.backgrounded) return;
     if (!Number.isInteger(midi) || midi < 21 || midi > 108 ||
         !Number.isFinite(velocity) || (when != null && !Number.isFinite(when))) {
       this.lastInvalidParam = "noteOn";

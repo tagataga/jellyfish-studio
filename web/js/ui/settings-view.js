@@ -82,7 +82,9 @@ export function observeLayout({ topbar, dock, keyboard }, keyboardView) {
   window.visualViewport?.addEventListener("scroll", queue, { passive: true });
   window.visualViewport?.addEventListener("resize", queue);
   window.addEventListener("pageshow", queue);
-  document.addEventListener("visibilitychange", queue);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) queue();
+  });
   queue();
   return queue;
 }

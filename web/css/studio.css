@@ -460,6 +460,13 @@ body.view-is-stage.is-pure-stage .workspace-main {
   animation: jfFloat 7.5s ease-in-out infinite;
 }
 
+body.is-backgrounded .jf-ambient-svg,
+body.is-backgrounded .stage-jellyfish-svg,
+body.is-score-theater .jf-ambient-svg,
+body.is-score-theater .stage-jellyfish-svg {
+  animation-play-state: paused;
+}
+
 .jf-monoline {
   opacity: 0.62;
   transition: opacity 220ms var(--ease), stroke-width 220ms var(--ease);

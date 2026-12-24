@@ -24,7 +24,7 @@ const SPACE_OPTIONS = [
 
 export function buildOneLineJellyfishSvg(idPrefix = "jf") {
   return `
-    <svg class="jf-svg" viewBox="0 0 360 400" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <svg class="jf-svg stage-jellyfish-svg" viewBox="0 0 360 400" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <defs>
         <linearGradient id="${idPrefix}-stroke" x1="60" y1="40" x2="300" y2="360" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stop-color="var(--jf-glow-a)" stop-opacity="0.92" />
@@ -357,6 +357,7 @@ export class StageModule {
     this.localSessionScores = [];
     this.chord = new ChordDetector();
     this.chord.on("chord:change", detail => this._renderHarmony(detail));
+    this._visualsPaused = false;
     this._stageFrame = null;
     this._chordTimer = null;
     this._staffDirty = false;
@@ -1115,6 +1116,7 @@ export class StageModule {
   }
 
   _schedulePdfRender(delayMs = 50) {
+    if (this._visualsPaused) return;
     window.clearTimeout(this._pdfResizeTimer);
     this._pdfResizeTimer = window.setTimeout(() => {
       this._renderPdfPages();
@@ -1388,8 +1390,31 @@ export class StageModule {
     });
   }
 
+  pauseVisualTimers() {
+    this._visualsPaused = true;
+    window.cancelAnimationFrame(this._stageFrame);
+    this._stageFrame = null;
+    if (this._clearStaffTimer !== null) this._clearHarmony();
+    for (const key of ["_chordTimer", "_dynTimer", "_pulseTimer", "_clearStaffTimer", "_pdfResizeTimer"]) {
+      window.clearTimeout(this[key]);
+      this[key] = null;
+    }
+    this._pendingPulse = null;
+    this._pendingLayer = null;
+    this.root.querySelector("#stage-jellyfish-wrap").classList.remove("is-pulsing");
+    this.root.querySelectorAll("#stage-dyn-meter .is-lit").forEach(el => el.classList.remove("is-lit"));
+  }
+
+  resumeVisualTimers() {
+    if (!this._visualsPaused) return;
+    this._visualsPaused = false;
+    this._queueStageFrame();
+    if (this.scoreMode && this.pdfDoc) this._schedulePdfRender();
+  }
+
   _queueStageFrame() {
-    if (this._stageFrame === null) {
+    // panic() can still deliver queued key releases after the page has hidden.
+    if (!this._visualsPaused && this._stageFrame === null) {
       this._stageFrame = window.requestAnimationFrame(now => this._flushStageFrame(now));
     }
   }
@@ -1471,16 +1496,22 @@ export class StageModule {
     const notesEl = this.root.querySelector("#stage-notes-strip");
     if (!chordEl || !notesEl) return;
     window.clearTimeout(this._clearStaffTimer);
+    this._clearStaffTimer = null;
     chordEl.classList.toggle("is-lit", midis.length > 0);
     if (midis.length > 0) {
       chordEl.textContent = name;
       notesEl.textContent = midis.map(midi => formatNote(midi)).join("  ·  ");
     } else {
       this._clearStaffTimer = window.setTimeout(() => {
-        chordEl.textContent = "Jellyfish";
-        notesEl.textContent = "Steinway 88 · pp / mf / ff";
+        this._clearStaffTimer = null;
+        this._clearHarmony();
       }, 1600);
     }
+  }
+
+  _clearHarmony() {
+    this.root.querySelector("#stage-chord-name").textContent = "Jellyfish";
+    this.root.querySelector("#stage-notes-strip").textContent = "Steinway 88 · pp / mf / ff";
   }
 
   _renderHistoryStaff() {

@@ -75,6 +75,117 @@ test("恢复失败会记录错误，释放互斥状态", async t => {
   assert.equal(engine.clockRecovering, false);
 });
 
+function backgroundFixture(t) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = [];
+  const ctx = {
+    currentTime: 1, sampleRate: 1000, state: "running",
+    createDynamicsCompressor: () => ({
+      threshold: {}, knee: {}, ratio: {}, attack: {}, release: {}, connect() {},
+    }),
+    createGain: () => ({ gain: {}, connect() {} }),
+    createConvolver: () => ({ connect() {} }),
+    createBuffer: (_, length) => ({ getChannelData: () => new Float32Array(length) }),
+    async suspend() { calls.push("suspend"); this.state = "suspended"; },
+    async resume() { calls.push("resume"); this.state = "running"; },
+  };
+  const engine = new PianoAudioEngine({ context: ctx });
+  engine.ensureContext();
+  const controller = new PianoController(engine);
+  return { engine, controller, ctx, calls };
+}
+
+test("后台中断只报告状态，不自动恢复；返回前台后恢复正常中断处理", t => {
+  const { engine, controller, ctx, calls } = backgroundFixture(t);
+  const states = [];
+  engine.addEventListener("audio:status", event => states.push(event.detail.state));
+  assert.equal(controller.needsResume(), false);
+  controller.suspendForBackground();
+  assert.equal(ctx.state, "suspended");
+  assert.equal(controller.needsResume(), true);
+  ctx.onstatechange();
+  ctx.state = "interrupted";
+  ctx.onstatechange();
+  assert.equal(controller.ensureRunning(), ctx);
+  engine.noteOn(60);
+  assert.deepEqual(states, ["suspended", "interrupted"]);
+  assert.deepEqual(calls, ["suspend"]);
+
+  controller.resumeFromBackground();
+  assert.equal(engine.backgrounded, false);
+  assert.equal(ctx.state, "running");
+  assert.equal(controller.needsResume(), false);
+  ctx.state = "interrupted";
+  ctx.onstatechange();
+  assert.deepEqual(calls, ["suspend", "resume", "resume"]);
+});
+
+test("切后台先淡出全部声部，25ms 后挂起；快速返回前台可取消挂起", t => {
+  const { engine, controller, ctx, calls } = backgroundFixture(t);
+  const fades = [];
+  for (const midi of [60, 64]) {
+    engine.activeVoices.add({
+      midi, startAt: 0, endAt: 3, retireAt: Infinity, damping: [],
+      damperGain: { gain: {
+        cancelAndHoldAtTime() {}, setValueAtTime() {},
+        linearRampToValueAtTime(value, at) { fades.push([midi, value, at]); },
+      } },
+      nodes: [{ stop(at) { assert.equal(at, 1.015); } }],
+    });
+  }
+  controller.suspendForBackground();
+  assert.deepEqual(fades, [[60, 0, 1.015], [64, 0, 1.015]]);
+  t.mock.timers.tick(24);
+  assert.deepEqual(calls, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(calls, ["suspend"]);
+  assert.equal(engine.suspendTimer, null);
+  controller.resumeFromBackground();
+  controller.suspendForBackground();
+  assert.notEqual(engine.suspendTimer, null);
+  t.mock.timers.tick(10);
+  controller.resumeFromBackground();
+  assert.equal(engine.suspendTimer, null);
+  t.mock.timers.tick(50);
+  assert.equal(ctx.state, "running");
+  assert.deepEqual(calls, ["suspend", "resume"]);
+});
+
+test("切后台取消时钟探测，即使音频仍在运行也不重新注册", t => {
+  const { engine, ctx, timers, calls } = clockFixture(t);
+  const clear = t.mock.method(globalThis, "clearTimeout", () => {});
+  engine.watchClock();
+  const timer = engine.clockTimer;
+  engine.suspendForBackground();
+  assert.ok(clear.mock.calls.some(call => call.arguments[0] === timer));
+  assert.equal(engine.clockTimer, null);
+  ctx.state = "running";
+  engine.watchClock();
+  assert.equal(timers.mock.callCount(), 1);
+  assert.deepEqual(calls, ["suspend"]);
+});
+
+test("假死时钟恢复等待 suspend 时切入后台，不再 resume", async t => {
+  const { engine, ctx, calls } = clockFixture(t);
+  const recovery = engine.recoverClock(ctx);
+  engine.suspendForBackground();
+  await recovery;
+  assert.deepEqual(calls, ["suspend"]);
+  assert.equal(engine.clockRecovering, false);
+  assert.equal(ctx.state, "suspended");
+});
+
+test("没有上下文时切换前后台不创建音频，离线与已关闭上下文不挂起", () => {
+  const engine = new PianoAudioEngine();
+  engine.suspendForBackground();
+  assert.equal(engine.ensureRunning(), null);
+  engine.resumeFromBackground();
+  assert.equal(engine.needsResume(), true);
+  for (const context of [{ state: "closed" }, { state: "running", startRendering() {} }]) {
+    new PianoAudioEngine({ context }).suspendForBackground();
+  }
+});
+
 test("非有限值不进入主增益、声部或踏板计划", () => {
   const engine = new PianoAudioEngine();
   const writes = [];

@@ -41,10 +41,15 @@ export function bindInstrumentRelease(target, keyboardView, stage) {
   return () => origins.clear();
 }
 
-export function bindLifecycle({ keyboardView, stage, controller, midi }) {
-  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; }
+function setAudioSession(type) {
+  try { if (navigator.audioSession) navigator.audioSession.type = type; }
   catch { /* Input cleanup must still bind if the platform rejects the hint. */ }
-  const resumeAudio = () => controller.ensureRunning();
+}
+
+export function bindLifecycle({ keyboardView, stage, controller, midi }) {
+  const resumeAudio = () => {
+    if (!document.hidden && controller.needsResume()) controller.ensureRunning();
+  };
   for (const type of ["pointerup", "touchend", "click", "keydown"]) {
     window.addEventListener(type, resumeAudio, true);
   }
@@ -56,18 +61,37 @@ export function bindLifecycle({ keyboardView, stage, controller, midi }) {
     controller.panic();
     midi.pressedKeyCodes.clear();
   };
+  const background = () => {
+    panic();
+    controller.suspendForBackground();
+    setAudioSession("auto");
+    stage.pauseVisualTimers();
+    document.body.classList.add("is-backgrounded");
+  };
+  const foreground = () => {
+    if (document.hidden) return;
+    document.body.classList.remove("is-backgrounded");
+    setAudioSession("playback");
+    controller.resumeFromBackground();
+    stage.resumeVisualTimers();
+  };
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) panic();
-    else resumeAudio();
+    if (document.hidden) background();
+    else foreground();
   });
-  window.addEventListener("pagehide", panic);
+  window.addEventListener("pagehide", background);
+  window.addEventListener("pageshow", foreground);
   window.addEventListener("blur", panic);
+  if (document.hidden) background();
+  else setAudioSession("playback");
 
   const entry = document.getElementById("audio-entry");
   entry.addEventListener("cancel", (event) => event.preventDefault());
   entry.addEventListener("keydown", (event) => event.stopPropagation());
   entry.addEventListener("keyup", (event) => event.stopPropagation());
   document.getElementById("audio-enter").addEventListener("click", () => {
+    if (document.hidden) return;
+    foreground();
     controller.enterPerformance();
     entry.close();
   });

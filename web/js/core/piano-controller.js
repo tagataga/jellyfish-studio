@@ -199,6 +199,13 @@ export class PianoController extends EventBus {
 
   unlock() { return this.audio.unlock(); }
   ensureRunning() { return this.audio.ensureRunning(); }
+  needsResume() { return this.audio.needsResume(); }
+  suspendForBackground() { return this.audio.suspendForBackground(); }
+  resumeFromBackground() {
+    this.audio.resumeFromBackground();
+    // allNotesOff clears the engine pedal, but panic preserves locked sources.
+    if (this.depth) this.audio.setPedalDepth(this.depth);
+  }
   enterPerformance() { return this.audio.enterPerformance(); }
   setVolume(value) { return this.audio.setVolume(value); }
   setProfile(profile) { return this.audio.setProfile(profile); }
