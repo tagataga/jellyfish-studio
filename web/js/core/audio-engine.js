@@ -14,7 +14,6 @@ const VOICE_STEAL_FADE = 0.025;
 const MIN_FADE = 0.015;
 const OPEN_DAMPER_CUTOFF = 18500;
 const SAMPLE_WINDOW = 0.3;
-const VELOCITY_STEPS = 100;
 const RUMBLE_Q = -3;
 const rumbleCutoff = (midi, tuningA4) => midiToFreq(midi, tuningA4) * 0.5;
 const samplePan = midi => ((midi - 21) / 87 - 0.5) * 0.42;
@@ -133,7 +132,7 @@ function mixPowerFactor(mix, settings) {
   return Math.max(0.4, 1 + 2 * mf.weight * other.weight * correlation);
 }
 
-// 保留旧录音 trim 作为白键基准。另从实际播放起点量 300ms，按目标键移调，
+// 录音 trim 只负责粗调。再从实际播放起点量 300ms，按目标键移调，
 // 模拟基频一半处的高通与立体声声像。缓冲只用于加载期的能量和交叉项计算。
 function attackSignal({ buffer, playbackRate, sampleGain }, midi, offset) {
   const rate = buffer.sampleRate;
@@ -173,62 +172,69 @@ function attackSignal({ buffer, playbackRate, sampleGain }, midi, offset) {
   return signal;
 }
 
-function dot(a, b) {
+function meanProduct(a, b) {
   let sum = 0;
   for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
-  return sum;
+  return sum / a.length;
 }
 
-function keyLevels(banks, settings, midi) {
+function measureKey(banks, settings, midi) {
   const signals = {};
   const power = {}, cross = {};
+  const polarity = { pp: 1, mf: 1, ff: 1 };
   for (const { layer } of SAMPLE_LAYERS) {
     const part = lookupSampleLayer(banks[layer], midi);
     if (!part) continue;
     const signal = attackSignal(part, midi, settings.get(part.buffer).offset);
     signals[layer] = signal;
-    power[layer] = dot(signal, signal);
+    power[layer] = meanProduct(signal, signal);
   }
   if (!signals.mf) return null;
   for (const layer of ["pp", "ff"]) {
-    if (signals[layer]) cross[layer] = dot(signals.mf, signals[layer]);
+    if (!signals[layer]) continue;
+    cross[layer] = meanProduct(signals.mf, signals[layer]);
+    // 相关系数低于 -0.6 时，等权混音的相消会超过 4 dB。整层双声道一起反相，
+    // 同一键在独奏与交叉淡化时保持相同极性，不改变共用录音或左右声道关系。
+    if (cross[layer] < -0.6 * Math.sqrt(power.mf * power[layer])) polarity[layer] = -1;
   }
-  // 共用实际选层、缺层回退与相消补偿。公共力度包络在同力度比较中抵消。
-  return Float32Array.from({ length: VELOCITY_STEPS + 1 }, (_, i) => {
-    const { mix } = resolveSampleMix(banks, midi, i / VELOCITY_STEPS);
-    let energy = 0, product = 1;
-    for (const { layer, weight, calibration } of mix) {
-      const gain = weight * calibration;
-      energy += gain * gain * power[layer];
-      product *= gain;
-    }
-    if (mix.length === 2) energy += 2 * product * cross[mix[0].layer === "pp" ? "pp" : "ff"];
-    return 10 * Math.log10(energy / mixPowerFactor(mix, settings));
-  });
+  // 同力度的黑白键共用音区曲线。C3 以下减轻低音堆积，E5 以上渐弱，C7 以上加快衰减。
+  // 目标为力度包络、最高音区补偿和总线压缩之前的双声道 RMS。
+  const targetDb = -16.55 - Math.max(0, 48 - midi) * 0.15
+    - Math.max(0, midi - 76) * 0.43 - Math.max(0, midi - 96) * 0.35;
+  return { power, cross, polarity, targetDb };
 }
 
-async function buildBlackKeyGains(banks, settings) {
+// 直接代入本次触键的混音权重，含两层的相位交叉项。只需 1–2 个声源的统计量，
+// 不在按键时读取 PCM，也不在加载时穷举力度。与已有的相消补偿合计时只算一次。
+export function sampleBalance({ power, cross, targetDb }, mix, velocity, powerFactor) {
+  let energy = 0, product = 1;
+  for (const { layer, weight, calibration } of mix) {
+    const gain = weight * calibration;
+    energy += gain * gain * power[layer];
+    product *= gain;
+  }
+  if (mix.length === 2) energy += 2 * product * cross[mix[0].layer === "pp" ? "pp" : "ff"];
+  // 保留 pp 到 ff 约 3 dB 的层间动态，极弱和极强端交由原力度包络控制。
+  const v = Math.max(SAMPLE_LAYERS[0].velocity, Math.min(SAMPLE_LAYERS[2].velocity, velocity));
+  const layerDb = 6 * (v - SAMPLE_LAYERS[1].velocity);
+  const measuredDb = 10 * Math.log10(Math.max(0, energy) / powerFactor);
+  const delta = Math.max(-4, Math.min(4, targetDb + layerDb - measuredDb));
+  return 10 ** (delta / 20);
+}
+
+async function measureKeyboard(banks, settings) {
   const levels = new Map();
-  const gains = new Map();
-  // 手机上分片让出主线程，整张表完成后再切换，避免演奏中途只校准部分琴键。
+  // 手机上分片让出主线程，整张表完成后再切换。
   let start = performance.now();
   for (let midi = 21; midi <= 108; midi++) {
-    levels.set(midi, keyLevels(banks, settings, midi));
+    const stats = measureKey(banks, settings, midi);
+    if (stats) levels.set(midi, stats);
     if (performance.now() - start >= 6) {
       await new Promise(resolve => setTimeout(resolve, 0));
       start = performance.now();
     }
   }
-  for (const [midi, curve] of levels) {
-    if (!NOTE_NAMES_SHARP[midi % 12].includes("#")) continue;
-    const left = levels.get(midi - 1), right = levels.get(midi + 1);
-    if (!curve || !left || !right) continue;
-    gains.set(midi, curve.map((db, i) => {
-      const delta = (left[i] + right[i]) / 2 - db;
-      return 10 ** (Math.max(-4, Math.min(4, delta)) / 20);
-    }));
-  }
-  return gains;
+  return levels;
 }
 
 function damperPosition(depth) {
@@ -398,7 +404,7 @@ export class PianoAudioEngine extends EventTarget {
       ff: new Map(),
     };
     this.sampleSettings = new WeakMap();
-    this.blackKeyGains = new Map();
+    this.keyLevels = new Map();
     this.sampleLayerBanks = {
       pp: [],
       mf: [],
@@ -448,7 +454,8 @@ export class PianoAudioEngine extends EventTarget {
       compressor.release.value = 0.14;
 
       const limiter = this.ctx.createDynamicsCompressor();
-      limiter.threshold.value = -4.5;
+      // 给满音量、长踏板下连续强奏的瞬态留出余量（44.1 / 48 kHz）。
+      limiter.threshold.value = -5.25;
       limiter.knee.value = 0;
       limiter.ratio.value = 20;
       limiter.attack.value = 0.0005;
@@ -670,6 +677,8 @@ export class PianoAudioEngine extends EventTarget {
 
   _registerDecodedSample(midi, buffer, layer = "mf") {
     const l = this.sampleLayers[layer] ? layer : "mf";
+    // 补载录音会改变附近琴键的最近邻，旧能量不能套用到新混音上。
+    this.keyLevels.clear();
     this.sampleLayers[l].set(midi, buffer);
     this.sampleLayerBanks[l] = Array.from(this.sampleLayers[l].entries())
       .map(([m, buf]) => ({ midi: m, buffer: buf, sampleGain: this.sampleSettings.get(buf).gain }))
@@ -765,7 +774,7 @@ export class PianoAudioEngine extends EventTarget {
         };
         await Promise.all(Array.from({ length: Math.min(4, wave.length) }, worker));
       }
-      this.blackKeyGains = await buildBlackKeyGains(this.sampleLayerBanks, this.sampleSettings);
+      this.keyLevels = await measureKeyboard(this.sampleLayerBanks, this.sampleSettings);
       return this.getLoadedLayerSummary().total;
     })();
     try {
@@ -933,13 +942,14 @@ export class PianoAudioEngine extends EventTarget {
     const registerComp = 1.0 + (pitchNorm > 0.72 ? (pitchNorm - 0.72) * 0.75 : 0);
     const voiceGain = ctx.createGain();
     const dynEnv = Math.pow(vel, isMultiLayer ? 1.12 : 1.32);
-    let peakGain = registerComp * dynEnv / Math.sqrt(mixPowerFactor(mix, this.sampleSettings));
-    const curve = this.blackKeyGains.get(midi);
-    if (curve) {
-      const pos = vel * VELOCITY_STEPS;
-      const i = Math.floor(pos);
-      peakGain *= curve[i] + (curve[Math.ceil(pos)] - curve[i]) * (pos - i);
+    const levels = this.keyLevels.get(midi);
+    // 此次触键独有的混音权重，能量估算与实际播放必须使用同一极性。
+    if (levels) {
+      for (const part of mix) part.weight *= levels.polarity[part.layer];
     }
+    const powerFactor = mixPowerFactor(mix, this.sampleSettings);
+    const balance = levels ? sampleBalance(levels, mix, vel, powerFactor) : 1;
+    const peakGain = registerComp * dynEnv * balance / Math.sqrt(powerFactor);
     voiceGain.gain.setValueAtTime(0.0005, now);
     voiceGain.gain.linearRampToValueAtTime(peakGain, now + 0.004 - vel * 0.002);
 

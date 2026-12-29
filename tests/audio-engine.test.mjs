@@ -7,6 +7,7 @@ import {
   lookupSampleLayer,
   measurePianoSample,
   resolveSampleMix,
+  sampleBalance,
   selectVoiceToSteal,
 } from "../web/js/core/audio-engine.js";
 
@@ -50,26 +51,54 @@ async function calibratedTriplet(t, blackAmplitude) {
   return engine;
 }
 
-test("black-key calibration follows both white neighbors after lead-in, without changing shared samples", async t => {
+function correction(engine, midi, velocity) {
+  const { mix } = resolveSampleMix(engine.sampleLayerBanks, midi, velocity);
+  return sampleBalance(engine.keyLevels.get(midi), mix, velocity, 1);
+}
+
+test("black and white keys agree after different lead-ins, without changing shared samples", async t => {
   const engine = await calibratedTriplet(t, 0.05);
-  const gains = new Map(engine.sampleLayerBanks.mf.map(({ midi, sampleGain }) => [midi, sampleGain]));
-  const target = Math.sqrt(0.08 * gains.get(60) * 0.125 * gains.get(62));
-  const correction = engine.blackKeyGains.get(61)[62];
-  assert.ok(Math.abs(correction * 0.05 * gains.get(61) - target) < 0.001);
+  const [left, black, right] = engine.sampleLayerBanks.mf.map(({ midi, sampleGain }, i) =>
+    [0.08, 0.05, 0.125][i] * sampleGain * correction(engine, midi, 0.62));
+  assert.ok(Math.abs(black - Math.sqrt(left * right)) < 0.001);
+  // 高通截止频率随音高变化，比较经过滤波的两个白键。
+  const rms = midi => Math.sqrt(engine.keyLevels.get(midi).power.mf) * correction(engine, midi, 0.62);
+  assert.ok(Math.abs(rms(60) - rms(62)) < 1e-7);
   for (const { midi, buffer, sampleGain } of engine.sampleLayerBanks.mf) {
     assert.equal(sampleGain, measurePianoSample(buffer, midi, "mf").gain);
   }
-  assert.equal(engine.blackKeyGains.has(60), false);
-  assert.equal(engine.blackKeyGains.has(62), false);
+  assert.notEqual(correction(engine, 60, 0.62), correction(engine, 62, 0.62));
+  assert.equal(engine.keyLevels.has(56), false);
 });
 
 for (const [amplitude, limit] of [[0.001, 4], [0.9, -4]]) {
   test(`black-key correction is bounded at ${limit} dB even when sample trim saturates`, async t => {
     const engine = await calibratedTriplet(t, amplitude);
-    const curve = engine.blackKeyGains.get(61);
-    assert.ok(curve.every(gain => Math.abs(20 * Math.log10(gain) - limit) < 1e-5));
+    for (let i = 0; i <= 100; i++) {
+      assert.ok(Math.abs(20 * Math.log10(correction(engine, 61, i / 100)) - limit) < 1e-5);
+    }
   });
 }
+
+test("velocity stays continuous across correlated and cancelling layer transitions", () => {
+  const banks = { pp: [sample(60)], mf: [sample(60)], ff: [sample(60)] };
+  const power = { pp: (0.13 / 12.5) ** 2, mf: (0.15 / 2.35) ** 2, ff: (0.18 / 3.45) ** 2 };
+  const cross = { pp: -0.6 * Math.sqrt(power.pp * power.mf), ff: 0.7 * Math.sqrt(power.mf * power.ff) };
+  const stats = { power, cross, targetDb: 20 * Math.log10(0.15) };
+  let previous = -Infinity;
+  for (let i = 300; i <= 950; i++) {
+    const v = i / 1000;
+    const { mix } = resolveSampleMix(banks, 60, v);
+    const [a, b = 0] = mix.map(p => p.weight * p.calibration * Math.sqrt(power[p.layer]));
+    const rho = v < 0.6 ? -0.6 : 0.7;
+    const factor = mix.length === 2 ? 1 + 2 * rho * mix[0].weight * mix[1].weight : 1;
+    const gain = sampleBalance(stats, mix, v, factor);
+    const rms = Math.sqrt((a ** 2 + b ** 2 + 2 * a * b * rho) / factor) * gain * v ** 1.12;
+    const db = 20 * Math.log10(rms);
+    assert.ok(db > previous && (i === 300 || db - previous < 0.04), `v=${v}: ${previous} -> ${db}`);
+    previous = db;
+  }
+});
 
 test("crossfade analysis aligns transposed recordings and distinguishes inverted phase", () => {
   const base = recording(i => Math.cos(i * 0.09));
