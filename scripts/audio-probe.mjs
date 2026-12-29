@@ -62,7 +62,9 @@ try {
           const keys = [];
           for (let midi = first; midi <= last; midi++) {
             // 仅共享解码结果。逐音重建输出链，隔离无制音器高音、混响尾音与压缩器释放。
-            const context = makeContext(at + 0.32, sampleRate);
+            const name = midiToNoteName(midi);
+            const measureDecay = midi >= 49 && midi <= 82 && name.includes("#");
+            const context = makeContext(at + (measureDecay ? 0.67 : 0.32), sampleRate);
             const engine = new AudioEngine({ context });
             engine.tier = tier;
             engine.sampleLayerBanks = bank.sampleLayerBanks;
@@ -79,7 +81,8 @@ try {
                 peak = Math.max(peak, Math.abs(channel[i]));
               }
             }
-            keys.push({ midi, name: midiToNoteName(midi), db, peak });
+            const sustainDb = measureDecay ? 20 * Math.log10(rms(pcm, start + 0.3, start + 0.65, sampleRate)) : null;
+            keys.push({ midi, name, db, peak, sustainDb });
           }
           rows.push({ tier, velocity, keys });
         }
@@ -154,7 +157,7 @@ try {
       return { peak, worstClick, windows: releaseTimes.length };
     }
 
-    async function fullChords(sampleRate) {
+    async function fullChords(sampleRate, keys) {
       const context = makeContext(5, sampleRate);
       const engine = await loadEngine(context, manifest);
       engine.setSpace("hall");
@@ -162,7 +165,7 @@ try {
       engine.setPedalDepth(1, 0);
       for (let i = 0; i < 10; i++) {
         const at = 0.1 + 0.26 * i;
-        for (const key of [36, 43, 48, 52, 55, 60, 64, 67, 72, 76]) {
+        for (const key of keys) {
           const midi = key + i % 4;
           engine.noteOn(midi, 1, at);
           engine.noteOff(midi, at + 0.18);
@@ -172,7 +175,7 @@ try {
       for (const channel of channels(await context.startRendering())) {
         for (const value of channel) peak = Math.max(peak, Math.abs(value));
       }
-      return { sampleRate, peak };
+      return { sampleRate, peak, top: midiToNoteName(keys.at(-1)) };
     }
 
     async function dynamics() {
@@ -267,7 +270,11 @@ try {
     const fast = await fastPassage();
     const pedal = [];
     for (const depth of [0, 0.45, 1]) pedal.push(await halfPedal(depth));
-    const chords = [await fullChords(44100), await fullChords(48000)];
+    const chords = [];
+    for (const sampleRate of [44100, 48000]) {
+      chords.push(await fullChords(sampleRate, [36, 43, 48, 52, 55, 60, 64, 67, 72, 76]));
+      chords.push(await fullChords(sampleRate, [55, 60, 64, 67, 72, 76, 79, 84, 88, 91]));
+    }
     // 48 kHz 下 A5 附近的 pp / mf 起音接近反相，细扫交界，避免加力反而更轻。
     const transition = await keyboardLevels(48000, [0.42, 0.43, 0.44, 0.45], 80, 82);
     const levels = await keyboardLevels(rate, [0.30, VELOCITY_TIERS.ppMax, 0.62, VELOCITY_TIERS.ffMin, 0.92]);
@@ -281,8 +288,8 @@ try {
   for (const { name, db } of results.tails) {
     assert.ok(db < -96, `${name} 弱奏尾段高频噪声过大 (${db.toFixed(1)} dBFS)`);
   }
-  for (const { sampleRate, peak } of results.chords) {
-    console.log(`${sampleRate} Hz 满音量连续十音和弦峰值 ${peak.toFixed(6)}`);
+  for (const { sampleRate, peak, top } of results.chords) {
+    console.log(`${sampleRate} Hz 满音量连续十音和弦（首组最高音 ${top}）峰值 ${peak.toFixed(6)}`);
     assert.ok(peak > 0 && peak <= 1, "满音量强奏不得削波");
   }
   for (const { midi, levels } of results.dynamics) {
@@ -319,6 +326,15 @@ try {
   }
   const failures = [];
   const previous = new Map();
+  function meanOctaveGap(black, first) {
+    const upper = black.filter(key => key.midi >= first && key.midi < first + 12);
+    assert.equal(upper.length, 5);
+    return mean(upper.map(key => {
+      const lower = black.find(other => other.midi === key.midi - 12);
+      assert.ok(Number.isFinite(key.sustainDb) && Number.isFinite(lower.sustainDb));
+      return key.sustainDb - lower.sustainDb;
+    }));
+  }
   if (process.argv.includes("--details")) console.log("tier,velocity,midi,note,rms_dbfs,peak,neighbor_delta_db");
   for (const { tier, velocity, keys } of results.levels) {
     const black = keys.filter(key => key.name.includes("#"));
@@ -327,6 +343,16 @@ try {
     assert.equal(black.length, 36);
     assert.ok(keys.every(key => Number.isFinite(key.db) && key.peak > 0 && key.peak <= 1),
       `${tier} v=${velocity} 每键须有有效电平且不削波`);
+    // 分开比较 300–650 ms，避免琴槌起音掩盖按住后同名黑键的八度落差。
+    const mid = meanOctaveGap(black, 60), upperMid = meanOctaveGap(black, 72);
+    console.log(`${tier} v=${velocity} 黑键延音八度差 C4/C3 ${mid.toFixed(2)} dB，C5/C4 ${upperMid.toFixed(2)} dB`);
+    assert.ok(Math.abs(mid) <= 3 && Math.abs(upperMid) <= 4, `${tier} v=${velocity} 中音区黑键延音八度落差过大`);
+    // 相邻键平滑仍可能掩盖整段音区过轻。用中等力度下的 C5 作参照。
+    if (velocity === 0.62) {
+      const [c5, c6, c7] = [72, 84, 96].map(midi => keys[midi - 21].db);
+      assert.ok(c5 > c6 && c6 > c7 && c5 - c6 < 2.2 && c5 - c7 < 5.8,
+        `${tier} 中等力度 C5 / C6 / C7 电平失衡：${[c5, c6, c7].map(db => db.toFixed(2))} dBFS`);
+    }
     let maxStep = 0;
     for (const key of keys) {
       const i = key.midi - 21;

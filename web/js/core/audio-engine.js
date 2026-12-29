@@ -17,6 +17,37 @@ const SAMPLE_WINDOW = 0.3;
 const RUMBLE_Q = -3;
 const rumbleCutoff = (midi, tuningA4) => midiToFreq(midi, tuningA4) * 0.5;
 const samplePan = midi => ((midi - 21) / 87 - 0.5) * 0.42;
+
+// 音区补偿独立于每键 ±4 dB 的录音校正，避免较弱的采样先碰到上限。
+// 从 E5 平滑抬升，E6 到 C7 保持最大补偿，再到 C8 回归原曲线。
+function sampleRegisterGain(midi, velocity) {
+  const base = 1 + Math.max(0, (midi - 21) / 87 - 0.72) * 0.75;
+  const t = Math.max(0, Math.min(1, (midi - 76) / 12, (108 - midi) / 12));
+  if (t === 0) return base;
+  // 中弱奏最多 +2.5 dB，进入 ff 前逐渐收至 +1 dB，给强奏瞬态留出余量。
+  const strong = Math.min(1, Math.max(0, (velocity - VELOCITY_TIERS.ffMin + 0.2) / 0.2));
+  const liftDb = (2.5 - 1.5 * strong) * t * t * (3 - 2 * t);
+  return base * 10 ** (liftDb / 20);
+}
+
+// 同名黑键的起音接近，但 C3 一组余音较厚，C4、C5 一组衰减较快。
+// 按八度平滑过渡，只修整琴槌过后的音量，不延长制音器释放或抬高尾噪。
+function balanceBlackKeyDecay(gain, midi, peak, at) {
+  if (midi <= 42 || midi >= 96 || !NOTE_NAMES_SHARP[midi % 12].includes("#")) return;
+  // F♯3 及以下最多收 1.5 dB，C♯4 补 1.5 dB，F♯5～A♯5 补 3 dB。
+  const db = midi < 54 ? -1.5 * Math.min(1, (midi - 42) / 6)
+    : midi < 61 ? -1.5 + 3 * (midi - 54) / 7
+    : midi < 78 ? 1.5 + 1.5 * (midi - 61) / 17
+    : 3 * Math.min(1, (96 - midi) / 14);
+  const body = peak * 10 ** (db / 20);
+  // 高音消退更快，A♯4 到 G♯5 逐渐将补偿到位时间从 400 ms 提前到 220 ms。
+  const rise = 0.4 - 0.18 * Math.max(0, Math.min(1, (midi - 70) / 10));
+  gain.setValueAtTime(peak, at + 0.055);
+  gain.exponentialRampToValueAtTime(body, at + rise);
+  gain.setValueAtTime(body, at + 0.65);
+  gain.exponentialRampToValueAtTime(peak, at + 1.4);
+}
+
 const SAMPLE_LAYERS = [
   { layer: "pp", calibration: 12.5, velocity: VELOCITY_TIERS.ppMax - 0.09 },
   { layer: "mf", calibration: 2.35, velocity: (VELOCITY_TIERS.ppMax + VELOCITY_TIERS.ffMin) / 2 },
@@ -938,8 +969,6 @@ export class PianoAudioEngine extends EventTarget {
     toneFilter.frequency.setValueAtTime(Math.min(18500, cutoff), now);
     toneFilter.Q.value = 0.5;
 
-    const pitchNorm = (midi - 21) / 87;
-    const registerComp = 1.0 + (pitchNorm > 0.72 ? (pitchNorm - 0.72) * 0.75 : 0);
     const voiceGain = ctx.createGain();
     const dynEnv = Math.pow(vel, isMultiLayer ? 1.12 : 1.32);
     const levels = this.keyLevels.get(midi);
@@ -949,9 +978,10 @@ export class PianoAudioEngine extends EventTarget {
     }
     const powerFactor = mixPowerFactor(mix, this.sampleSettings);
     const balance = levels ? sampleBalance(levels, mix, vel, powerFactor) : 1;
-    const peakGain = registerComp * dynEnv * balance / Math.sqrt(powerFactor);
+    const peakGain = sampleRegisterGain(midi, vel) * dynEnv * balance / Math.sqrt(powerFactor);
     voiceGain.gain.setValueAtTime(0.0005, now);
     voiceGain.gain.linearRampToValueAtTime(peakGain, now + 0.004 - vel * 0.002);
+    balanceBlackKeyDecay(voiceGain.gain, midi, peakGain, now);
 
     const output = this._connectVoice(toneFilter, voiceGain, samplePan(midi));
 
