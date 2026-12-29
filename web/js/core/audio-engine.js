@@ -30,22 +30,70 @@ function sampleRegisterGain(midi, velocity) {
   return base * 10 ** (liftDb / 20);
 }
 
-// 同名黑键的起音接近，但 C3 一组余音较厚，C4、C5 一组衰减较快。
-// 按八度平滑过渡，只修整琴槌过后的音量，不延长制音器释放或抬高尾噪。
-function balanceBlackKeyDecay(gain, midi, peak, at) {
-  if (midi <= 42 || midi >= 96 || !NOTE_NAMES_SHARP[midi % 12].includes("#")) return;
-  // F♯3 及以下最多收 1.5 dB，C♯4 补 1.5 dB，F♯5～A♯5 补 3 dB。
-  const db = midi < 54 ? -1.5 * Math.min(1, (midi - 42) / 6)
-    : midi < 61 ? -1.5 + 3 * (midi - 54) / 7
-    : midi < 78 ? 1.5 + 1.5 * (midi - 61) / 17
-    : 3 * Math.min(1, (96 - midi) / 14);
-  const body = peak * 10 ** (db / 20);
-  // 高音消退更快，A♯4 到 G♯5 逐渐将补偿到位时间从 400 ms 提前到 220 ms。
-  const rise = 0.4 - 0.18 * Math.max(0, Math.min(1, (midi - 70) / 10));
-  gain.setValueAtTime(peak, at + 0.055);
-  gain.exponentialRampToValueAtTime(body, at + rise);
-  gain.setValueAtTime(body, at + 0.65);
-  gain.exponentialRampToValueAtTime(peak, at + 1.4);
+// 以录音激励阻尼谐振器。低音补第二分音，高音补基频，Q = π f τ。
+// 与直达声共用力度滤波、制音器及声部生命周期，踏板不产生额外声部。
+export function stringMode(midi, tuningA4, velocity) {
+  const fundamental = midiToFreq(midi, tuningA4);
+  const frequency = fundamental * (midi < 45 ? 2 : 1);
+  const decay = 0.045 + 0.115 / (1 + fundamental / 500);
+  return { frequency, q: Math.PI * frequency * decay, gain: 0.11 + velocity * 0.06 };
+}
+
+export const VOICING_VELOCITIES = Object.freeze([0.30, 0.4, VELOCITY_TIERS.ppMax, 0.50, 0.62, 0.77, VELOCITY_TIERS.ffMin, 0.84, 0.92]);
+
+// node scripts/audio-probe.mjs --fit=full / --fit=lean 生成下表。
+// 每行一个力度，每个键依次存早段、主体、延音，单位 1/8 dB，索引 32 表示 0 dB。
+export const VOICING_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const IOWA_V3 = {
+  full: [
+    "gggfggbgnjiXlhZeeldgkdhmjgajgekghdhfdgeffejghhhhhfefhheghdgfjgeihglhicfWcgZfjcidQhfQgfLfgVegUdiYifGjgMigPegYgfXjfZcgjehnegqigmhirhjpfcvef0cd1jjpkisjhqceygf3kf7efzed1dX0mv/nw+r57lU9lg/ms/pnyoo2ol0ty1xrw4enh23h2xh9z/oe6vj2xl1vg6pUpzZrx9mhJjhWhjigiffjUhflieZidJgj0ggg",
+    "gggfggdfmjjXlhbbenfgjehchgiiggkfedhfehddejkedhhigiheffghigfefffiihlfechYcgZjiYheTheQfhLggVfhTdiZgeJkfJihRfgUfdTijiegidhmecnihoihpiloebveg3fctghvllzecddi7gg3lf5eavdg1dZ+oq+kw7s3/jawld/on8r4/kr6zZot52osx/ajh//jsro/vxqb5uq1unwue3pSpyZqy9nhMlhZikehihfjVhfkheaidLgjzggg",
+    "gggggggfjijZhhgafmhggifUfhqhhiifefgdfibcenkdbgihgjiefdihjjfbafjjjiiebfgWcgakgWffXhePfhLgfSgiUeiYddPleEhiTggTfbQhmmfghdhlebnjiojgphknddxff3hbmfgwlm2cddek/gg2le0fVxakxbe/xj/g1ypo/lokkY/ro4u//io6/Ylk/1rmr7j1o4+kqr23in8a7nzuxutsfzmLqwWqz9qiSmjgjkXhiggkZhfihfchcQfkxggg",
+    "gggggghfhihcehkdfhghgkdUehrghihgghfcgiacfpieehhegihefeihjkebYgmkjhfebjeTehZhhafgXhePgfKhfOgjVejWdcTlfChhSghYgcSgmgggjdgkecpkimjhsegocgxhe2ickefxkkzefidl/fh2latgW7Zlsce7xj/g1nje/rvijW/sx/y//ll5+Zrh/yyclt4/2rwisv8ual/d+hkp6+urltkHqwSp09slVnksklRiiYgkihefgghibYfltggg",
+    "gggggghggifddilfgeehikdYfhngghhgihfdghZdgohfhigdggfdgghhikfbZhnkifefckdSfiaehefgVhfQheLhfMgjVejUdcTkgEigRfheheUgkYggldgjedslhkjitdepcixid1icjdgxkivghndl/eg1kXqga/aksde1vl/g1mhe/vqiiY/q2/076no62c0h/u2amm///iqiv09sXm/e9fUp+/xrlskGqwRoz9snVokzklQjiQgjohecgilibdflqggg",
+    "ggghggfffifefimgfZegefhijdhggggikghhffZfghifhhhggfYcgohgfjfabirkhcggbieVdibfiehdOfhVhcJghOgiXiiQbdSifGkhSbhggeQkjXffldfieesjgnikufeoeixgczjdnckxjgsinyfbseh6kbwec/bi1cnzyh/c62ik/5Wjeh/kz/250ns52j5fzf6iyjx03p3jxz46es0j1hPx3/rrjskImuYov7voTnksknaihQgjihefhhqhdhfklggg",
+    "ggghhhgfeifegilgfZfgdeilkdfgfggimfhifeahhdhfhhhigfWdhrgfeigadipjhchhcheWdibficicNeiWhcJgiRgiXkiQcePhfJkhSchegeQkjZefjegiefrigphkuhfpggvfcxhdsgpwifrkp0gYmgj7mg2hg5hj9gszzn/h89qv44Ungm/ky/12yot6zr7hqc6n1nkrww+lxvz/i4nqwkU2x/orfqoRlrXrt1toZnlpjodhhSgjbhfighqhelgihggg",
+    "hhghiiifdigeiijhfbghdfijkfghghhjngifgfbihchghhihigXfhphgehhcgiljifijfgfVfiZgibiePghUgdJhjUgiVljTefKhfMjhSehbhgTjjaffhggiggpihphkuiishetfdvfdxjpvjhqmowfcrii6nj9ij0jj5ik2uv8n47u5uvW/ml/nu/xyypu6tx7qpi4pzxdop38n1rt/k/hvxpd4x3orboqVkoVwuxsokpmojobijWhjViimihpgfohifhhg",
+    "iighjjkhcjifjjhhhfhiehicjijiijijniibihdjiehihjigjhbhjkhigihejjgjjgjkkhgUhiXhjajgShhRggKjjWkjTllWggHhhNjhQhjXhjZjkchgfjikiiniipiktjlvherhgvgewlnunlsomqfgyjk6ol/klukj1kf5r09s14u9usZ/qk/qq/sw1rv5pz7yut4qw7esm70n8sq/l8iq4uq4yypqXosUkmSzxzsqoqnqloYkkZikSjkoiinihpijeiig",
+  ],
+  lean: [
+    "gggfggbgnjhYlhZeekdgkdhnjgZjgekghdhfdgeffejgihhhhfdfhheggdggjgeihglhicfWcgYejcidQhfQhfLfgVegUdiYifGjgNigOegYggYjfYcgjehnegqigmiirhjpfcvef0cd2jjpkirkiscdwgf3jf7eg0ed1dWzlv/ow+q56lT+lh/ms/plwpn1nn1tx0yqw3foh01h2xh8z/of6vj1xlzwi1tcnmatt8lkTijbhjigiffjVhflieZidJgj0ggg",
+    "gggfgibggiiblhcdejegjegkigcigfjfidhfegdffchhjhhhgfegghfghfghigdhgfjhjdgWdgXeiaieShfQhfJfhWehVdjbjeDjgMjgPdgXgfXieWdhkehodhsjgkihpiinecxefzcczjkskjukkwcbtge2je6eh1ed2dW0lx/nw9q53lT/lh/mr/qnxqp2or2tvzyqx3hqizzjzvi1u8qk3wmzzqywc0tZnmatt6mkWkjehkggiffjVhfkieaidMgjxggg",
+    "gggfgjdgbhifkhgdfgfggggghgghghhfkehdfgdgfcfhkghhgfdhgigghgghhgchgfihjegWefXehZieThfQheIehXehWdjdjdBjfLjgPdgXffXifXehkehoditkfkjhpiipedxeexdbvjkvjkwjlycbrge2je7ehzed2dW1lx/nv7q41lU/lg/mp/qqyqs3pv3usxyqx3jsjyykysj1m6rs2wsyzyvtTvsWnmZtt1omcmkiikdhiegjWhfkhfdidUgipggg",
+    "gggggiggchhgiggefgfggfgfhghggihgkfhdggdggdfgiggggfcghjgghfghhgchgfhhiegWegXfhaheThfQheJehXehVdjbjdDifMifOegYggZigZeghehndhrkflihriirfdufewebvikvjjvjkwcctge3ie9fgxed2dX2lx/nv6q2zlV/lg/mn/qs1qu4p05vpvzpw4ksjxyjzui6o7no3trzvxprVqqWnmXsuwpoinlmjlaiibgiTggqhgjhedggiggg",
+    "ggggghhgfhgfigeefheghehfhfgggihgkfgcfgeggefghhgghfcghjfgheghigdigfihiegWegYfibheSgfQheKehWehUeiYjeFhfMifOfgYggZigbeffegldhqjgmihshjtfctfewecwhktjjujjucdvff4ie+fhxfd2eY4kw9nu6q1zmV/lg/ml/qu3qw5p37wnt0ov5krjx0i0vh9t7kj3soztsnpampYmmXtuupqlolnklZjiYigOfhxghnfgihfeggg",
+    "ggghghhfehggighefffgffgdhgiggiiglegcfgdgfdghjgghggdggifghegiigcjgejggcgZegYfiaheSgfQgfLfhUghTfiYheGhfOhgTfgUggXigZefieglefnihphithkufbrfewecyhjsjjtjjrcdxfe4hc7gjzff5fa9ju5mu4p3ymV/lf/lk/sw3qv5p17wpu1ov6irj00k3xk/y3efynkwrnoqemqcilexvpqohqkjjmdijYhhLghzghphglhfcggg",
+    "ggghhihfdigghghffffgffgdhgjggjhhlfgcffdgfcghkgghggdggiffgeghigdjhejggdgYegYfiaheSgfQgfMghUghTgiYheGhfOhgUfgTggXihZefifglefmihqhjuhkvfbrfewedyijskjslkqefyhg4je6jnzjj6jd/nx2qy3t7xoX/nh/mm/tw3qu5p08xrt1pv6grk20l6wn/w1dgynkxrlorgmscknfwtorohqkkindijYhiLgixghphfnhgcggg",
+    "hhghijifbigfihiggegheghcihjhhjhimghbhgdhgdghjhhghhchhigggggfiieiigjiifgWfhXgiaifTggQggLhiVhiThjXheGhgOigTghUhhXiiaffhgglggmiiqhjuilvgcqgfwfdyjlslksmlpefzii5lh+kmwkj3kd9pz6rz3t9wqY/pi/oo/sv3qu5pz8ytt3pv7frl50m8vo/r3el1qnzuqoqdmrYknXxuvrolqlojnaijYhjOhishhogfpihdhhg",
+    "iighjjkhbjifjjhhhfhiehicjikiikijniiaiidiifhihjifjhchjjhighhejjfjjgkkkggUhiXhjajhShhQggKjjWkjTklWhgHhhNjhQhjXhjZikchgfjikiinijpikujmvherhgwgewlmunmtompfhzjj6nl/klukj1ke6r09s14u9vsa/qk/qp/rv1rv4p07zvu4qv8etm7zn9sp/l6hp5ur3yxpqXosVkmSzxzsqoqnqloYkkZikRjkoiinihpijeiig",
+  ],
+};
+
+export function voicingGains(tier, midi, velocity) {
+  const grid = VOICING_VELOCITIES;
+  let hi = 1;
+  while (hi < grid.length - 1 && velocity > grid[hi]) hi++;
+  const weight = Math.max(0, Math.min(1, (velocity - grid[hi - 1]) / (grid[hi] - grid[hi - 1])));
+  const rows = IOWA_V3[tier];
+  const gain = stage => {
+    const index = 3 * (midi - 21) + stage;
+    const a = VOICING_ALPHABET.indexOf(rows[hi - 1][index]) - 32;
+    const b = VOICING_ALPHABET.indexOf(rows[hi][index]) - 32;
+    return 10 ** ((a + weight * (b - a)) / 160);
+  };
+  return [gain(0), gain(1), gain(2)];
+}
+
+function shapeVoice(param, peak, at, gains) {
+  const [early, body, sustain] = gains;
+  param.setValueAtTime(peak, at + 0.045);
+  param.exponentialRampToValueAtTime(peak * early, at + 0.075);
+  param.setValueAtTime(peak * early, at + 0.13);
+  param.exponentialRampToValueAtTime(peak * body, at + 0.175);
+  param.setValueAtTime(peak * body, at + 0.26);
+  param.exponentialRampToValueAtTime(peak * sustain, at + 0.35);
+  param.setValueAtTime(peak * sustain, at + 0.65);
+  param.exponentialRampToValueAtTime(peak, at + 1.4);
 }
 
 const SAMPLE_LAYERS = [
@@ -436,6 +484,7 @@ export class PianoAudioEngine extends EventTarget {
     };
     this.sampleSettings = new WeakMap();
     this.keyLevels = new Map();
+    this.voicing = null;
     this.sampleLayerBanks = {
       pp: [],
       mf: [],
@@ -742,6 +791,7 @@ export class PianoAudioEngine extends EventTarget {
       return this._loadingPromise;
     }
 
+    this.voicing = null;
     const waves = sampleWaves(sampleList, this.tier).map((wave) =>
       wave.filter(({ midi, layer }) => !this.sampleLayers[layer].has(midi)));
     const ctx = this.ensureContext();
@@ -806,6 +856,12 @@ export class PianoAudioEngine extends EventTarget {
         await Promise.all(Array.from({ length: Math.min(4, wave.length) }, worker));
       }
       this.keyLevels = await measureKeyboard(this.sampleLayerBanks, this.sampleSettings);
+      // 仅完整解码的对应音库使用预计算包络，加载期间与第三方采样沿用实测增益。
+      const { pp, mf, ff } = this.getLoadedLayerSummary();
+      if (pp === 28 && mf === (this.tier === "full" ? 88 : 30) && ff === 30 &&
+          sampleList.every(row => row.url.includes("samples/v3-iowa-clean/"))) {
+        this.voicing = this.tier;
+      }
       return this.getLoadedLayerSummary().total;
     })();
     try {
@@ -981,7 +1037,9 @@ export class PianoAudioEngine extends EventTarget {
     const peakGain = sampleRegisterGain(midi, vel) * dynEnv * balance / Math.sqrt(powerFactor);
     voiceGain.gain.setValueAtTime(0.0005, now);
     voiceGain.gain.linearRampToValueAtTime(peakGain, now + 0.004 - vel * 0.002);
-    balanceBlackKeyDecay(voiceGain.gain, midi, peakGain, now);
+    if (this.voicing && this.profile === "steinway_grand") {
+      shapeVoice(voiceGain.gain, peakGain, now, voicingGains(this.voicing, midi, vel));
+    }
 
     const output = this._connectVoice(toneFilter, voiceGain, samplePan(midi));
 
@@ -992,7 +1050,19 @@ export class PianoAudioEngine extends EventTarget {
     rumbleFilter.type = "highpass";
     rumbleFilter.frequency.value = rumbleCutoff(midi, this.tuningA4);
     rumbleFilter.Q.value = RUMBLE_Q;
-    rumbleFilter.connect(toneFilter);
+    if (this.profile === "steinway_grand") {
+      const mode = stringMode(midi, this.tuningA4, vel);
+      // peaking 的传递函数等价于直达声 + gain × bandpass(Q)。
+      // 补偿峰值滤波器的带宽系数，省去并联混音及额外的 GainNode。
+      const string = ctx.createBiquadFilter();
+      string.type = "peaking";
+      string.frequency.value = mode.frequency;
+      string.gain.value = 20 * Math.log10(1 + mode.gain);
+      string.Q.value = mode.q / Math.sqrt(1 + mode.gain);
+      rumbleFilter.connect(string).connect(toneFilter);
+    } else {
+      rumbleFilter.connect(toneFilter);
+    }
     for (const part of mix) {
       const src = ctx.createBufferSource();
       src.buffer = part.buffer;

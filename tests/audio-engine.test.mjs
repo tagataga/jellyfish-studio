@@ -9,9 +9,47 @@ import {
   resolveSampleMix,
   sampleBalance,
   selectVoiceToSteal,
+  stringMode,
+  VOICING_VELOCITIES,
+  voicingGains,
 } from "../web/js/core/audio-engine.js";
 
 const sample = (midi) => ({ midi, buffer: { midi } });
+
+test("hybrid voicing covers 88 keys in both banks and interpolates in decibels", () => {
+  const grid = VOICING_VELOCITIES;
+  assert.equal(grid.length, 9);
+  assert.ok(grid.every((v, i) => v > (grid[i - 1] ?? 0) && v < 1));
+  for (const tier of ["full", "lean"]) {
+    for (let midi = 21; midi <= 108; midi++) {
+      const gains = v => voicingGains(tier, midi, v);
+      assert.deepEqual(gains(0), gains(grid[0]));
+      assert.deepEqual(gains(1), gains(grid.at(-1)));
+      for (let i = 1; i < grid.length; i++) {
+        const a = gains(grid[i - 1]), b = gains(grid[i]);
+        const mid = gains((grid[i - 1] + grid[i]) / 2);
+        for (let stage = 0; stage < 3; stage++) {
+          assert.ok(Math.abs(20 * Math.log10(a[stage])) < 4);
+          assert.ok(Math.abs(20 * Math.log10(b[stage])) < 4);
+          assert.ok(Math.abs(mid[stage] ** 2 - a[stage] * b[stage]) < 1e-10);
+        }
+      }
+    }
+  }
+  assert.notDeepEqual(voicingGains("full", 87, 0.62), voicingGains("lean", 87, 0.62));
+});
+
+test("resonance follows tuning, decays faster in the treble and stays below direct sound", () => {
+  let previous = Infinity;
+  for (let midi = 21; midi <= 108; midi++) {
+    const { frequency, q, gain } = stringMode(midi, 440, 1);
+    const decay = q / (Math.PI * frequency);
+    assert.ok(decay > 0.04 && decay < previous);
+    assert.ok(Math.abs(stringMode(midi, 442, 1).frequency / frequency - 442 / 440) < 1e-10);
+    assert.ok(stringMode(midi, 440, 0.25).gain < gain && gain < 0.2);
+    previous = decay;
+  }
+});
 
 function recording(signal) {
   const pcm = Float32Array.from({ length: 300 }, (_, i) => signal(i));
