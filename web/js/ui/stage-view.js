@@ -1045,19 +1045,29 @@ export class StageModule {
     const sustainLock = this.root.querySelector("#stage-sustain-lock");
     sustainBtn.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
     sustainBtn.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
-    this.pedalPointers = new Set();
+    this.pedalPointers = new Map();
+    // Sample travel outside pointer handlers, including when the floating pedal reappears.
+    let pedalTravel = 1;
+    new ResizeObserver(([entry]) => {
+      if (entry.borderBoxSize[0].blockSize) pedalTravel = entry.borderBoxSize[0].blockSize;
+    }).observe(sustainBtn, { box: "border-box" });
     sustainBtn.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
       e.preventDefault();
       const source = `touch:${e.pointerId}`;
       if (this.pedalPointers.has(e.pointerId)) this.controller.setPedal(0, source);
-      this.pedalPointers.add(e.pointerId);
+      this.pedalPointers.set(e.pointerId, this._appliedPrefs.keyStyle === "concert" ? e.clientY : null);
       try {
         sustainBtn.setPointerCapture(e.pointerId);
       } catch {
         // Synthetic pointer events have no native pointer to capture.
       }
       this.controller.setPedal(1, source);
+    });
+    sustainBtn.addEventListener("pointermove", (e) => {
+      const origin = this.pedalPointers.get(e.pointerId);
+      if (origin == null) return;
+      this.controller.setPedal(1 + (e.clientY - origin) / pedalTravel, `touch:${e.pointerId}`);
     });
     const endPedal = (e) => {
       if (e.type === "lostpointercapture" && e.target !== sustainBtn) return;
@@ -1381,9 +1391,11 @@ export class StageModule {
       this._queueStageFrame();
     });
 
-    this.controller.on("pedal:change", ({ down, locked, record, liveDown, time }) => {
+    this.controller.on("pedal:change", ({ down, depth, locked, record, liveDown, time }) => {
       if (record) this._recordPedal(liveDown, time);
-      this.root.querySelector("#stage-sustain-btn").classList.toggle("is-down", down);
+      const pedal = this.root.querySelector("#stage-sustain-btn");
+      pedal.style.setProperty("--pedal-depth", depth);
+      pedal.classList.toggle("is-down", down);
       this.root.querySelector("#stage-sustain-lock").classList.toggle("is-active", locked);
       this.chord.setPedal(down);
       this._queueStageFrame();
@@ -1458,7 +1470,7 @@ export class StageModule {
 
   releasePedalPointers() {
     const btn = this.root.querySelector("#stage-sustain-btn");
-    for (const id of this.pedalPointers ?? []) {
+    for (const id of this.pedalPointers?.keys() ?? []) {
       this.releasePedalPointer(id);
       try {
         if (btn?.hasPointerCapture(id)) btn.releasePointerCapture(id);

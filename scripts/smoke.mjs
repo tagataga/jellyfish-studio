@@ -976,6 +976,43 @@ try {
     await click("#dock-stop-demo");
     await page.waitForFunction(() => !document.querySelector('.piano-key[data-active="1"]'));
   });
+  await check("keyboard.concert", async () => {
+    const toggle = page.locator("#dock-key-style");
+    const style = page.locator('#settings-dialog [data-pref="keyStyle"]');
+    const bounds = () => page.locator(".piano-key").evaluateAll(keys =>
+      keys.map(key => key.getBoundingClientRect().toJSON()));
+    const hasSurface = () => key(60).evaluate(el => getComputedStyle(el, "::after").content !== "none");
+    assert.equal(await style.inputValue(), "classic");
+    for (const mode of ["dual88", "zoom"]) {
+      await click(`[data-dock-kb-mode="${mode}"]`);
+      await key(60).scrollIntoViewIfNeeded();
+      await nextPaint();
+      const before = await bounds();
+      await pointer(key(60), "pointerdown");
+      await active(60, "1");
+      await toggle.click();
+      assert.equal(await style.inputValue(), "concert");
+      assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+      assert.equal(await key(60).getAttribute("data-active"), "1");
+      assert.deepEqual(await bounds(), before);
+      assert.equal(await hasSurface(), true);
+      await pointer(key(60), "pointerup");
+      await active(60, "0");
+      const pedal = page.locator(mode === "zoom" ? "#stage-sustain-btn" : ".dual-ped-btn");
+      await pointer(pedal, "pointerdown", .5, .75);
+      await pointer(pedal, "pointermove", .5, .25);
+      await nextPaint();
+      const depth = await pedal.evaluate(el => Number(el.style.getPropertyValue("--pedal-depth")));
+      assert(Math.abs(depth - .5) < .02);
+      await pointer(pedal, "pointerup");
+      await click("#open-settings-btn");
+      await style.selectOption("classic");
+      await click("#settings-dialog [data-close-dialog]");
+      assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+      assert.equal(await hasSurface(), false);
+      assert.deepEqual(await bounds(), before);
+    }
+  });
   await check("T10.prefsMigration", async () => {
     const isolated = await browser.newPage({ viewport: desktop });
     try {
@@ -1001,6 +1038,7 @@ try {
       await enter();
       assert.deepEqual((await stored()).legacy,[null, null, null]);
       const first = (await stored()).prefs;
+      assert.equal(first.keyStyle, "classic");
       assert.deepEqual([first.mode,first.zoom,first.profile],["dual88",.38,"grand_warm"]);
       await isolated.locator('[data-dock-kb-mode="zoom"]').click();
       await isolated.locator("#dock-zoom-slider").evaluate(el => {
@@ -1015,6 +1053,7 @@ try {
       await isolated.locator("#stage-space-btn").click();
       await isolated.locator("#open-settings-btn").click();
       const setting = key => isolated.locator('#settings-dialog [data-pref="' + key + '"]');
+      await setting("keyStyle").selectOption("concert");
       await setting("velocityHints").check();
       await setting("glissando").uncheck();
       await setting("splitKey").uncheck();
@@ -1022,11 +1061,14 @@ try {
       await setting("leverVelocity").uncheck();
       await isolated.locator("#settings-dialog [data-close-dialog]").click();
       const expected = {profile:"bright_concert",volume:.54,zoom:.62,mode:"zoom",keyHints:true,
+        keyStyle:"concert",
         tuning:442,space:"hall",velocityHints:true,glissando:false,splitKey:false,gestureLock:false,leverVelocity:false};
       assert.deepEqual((await stored()).prefs,expected);
       await isolated.reload();
       await enter();
       assert.deepEqual(await stored(),{prefs:expected,legacy:[null,null,null]});
+      assert.equal(await isolated.locator("#dock-key-style").getAttribute("aria-pressed"),"true");
+      assert.equal(await setting("keyStyle").inputValue(),"concert");
       assert.equal(await isolated.locator("#dock-zoom-slider").inputValue(),"62");
       assert.equal(await isolated.locator("#dock-audio-profile").inputValue(),"bright_concert");
       assert.equal(await isolated.locator("#dock-volume").inputValue(),"0.54");
@@ -1043,6 +1085,11 @@ try {
       assert.equal(await setting("velocityHints").isChecked(),true);
       assert.match(await isolated.locator("#settings-dialog").textContent(),/Apache-2\.0.*MITNC-1\.0/s);
       assert.deepEqual(uiErrors,[]);
+      await isolated.evaluate(() => localStorage.setItem("jf_prefs_v1", JSON.stringify({ keyStyle: "unknown" })));
+      await isolated.reload();
+      await enter();
+      assert.equal(await setting("keyStyle").inputValue(), "classic");
+      assert.equal(await isolated.locator("#dock-key-style").getAttribute("aria-pressed"), "false");
     } finally {
       await isolated.close();
     }

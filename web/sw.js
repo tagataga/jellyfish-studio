@@ -1,5 +1,5 @@
 const SCOPE = new URL(self.registration.scope);
-const SHELL_CACHE = "jf-shell-mitnc-v9";
+const SHELL_CACHE = "jf-shell-mitnc-v10";
 const MEDIA_CACHE = "jf-samples-v3-iowa-clean";
 const OLD_CACHE = /^(?:jf-shell-|jf-samples-v|jellyfish-shell-v|fp30x-steinway-samples-v)/;
 const REL_ASSETS = [
@@ -10,6 +10,7 @@ const REL_ASSETS = [
   "assets/icon-512.png?v=2",
   "assets/samples/v3-iowa-clean/manifest.json",
   "css/studio.css",
+  "css/keyboard-concert.css",
   "js/core/audio-engine.js",
   "js/core/chord-detector.js",
   "js/core/demo-repertoire.js",

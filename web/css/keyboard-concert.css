@@ -1,0 +1,340 @@
+/* The style button is available in both finishes. Keep one row in the compact Dock. */
+#dock-key-style {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: #131b29;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+#dock-key-style[aria-pressed="true"] {
+  color: #ffdda2;
+  border-color: #a47a43;
+  background: linear-gradient(#483726, #251e18);
+  box-shadow: inset 0 1px #ffe3ac38;
+}
+#dock-key-style:focus-visible {
+  outline: 2px solid var(--accent-hover);
+  outline-offset: 1px;
+}
+
+@media (min-width: 721px) and (max-width: 1199px) {
+  .dock-controls { gap: 6px; }
+  #dock-key-style svg { display: none; }
+}
+@media (max-width: 480px) {
+  #dock-key-style { padding-inline: 8px; }
+  #dock-key-style svg { display: none; }
+  #dock-mode-seg button { padding-inline: 6px; }
+  .dock-zoom-label { display: none; }
+  .dock-controls:has(#dock-stop-demo:not([hidden])) #dock-mode-seg svg { display: none; }
+  .dock-controls:has(#dock-stop-demo:not([hidden])) .dock-zoom-group input { width: 42px; }
+  #dock-stop-demo { padding-inline: 5px; }
+}
+@media (max-width: 410px) {
+  #dock-mode-seg svg { display: none; }
+  #dock-mode-seg button { padding-inline: 9px; }
+  .dock-controls:has(#dock-stop-demo:not([hidden])) #dock-mode-seg button { padding-inline: 5px; }
+}
+@media (max-width: 370px) {
+  #dock-mode-seg button { padding-inline: 5px; }
+  .dock-zoom-group input[type="range"] { width: 42px; }
+  .dock-zoom-group .btn { padding-inline: 6px; }
+  .dock-controls:has(#dock-stop-demo:not([hidden])) .dock-zoom-group input { width: 32px; }
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+  #settings-form { padding-block: 10px; gap: 8px; }
+  #settings-form :is(h3, p, .settings-preferences) { margin-block: 0; }
+}
+
+/* Concert finish. Nothing here sizes a track or moves a hit target. */
+[data-key-style="concert"] .piano-dock {
+  border-color: #816442;
+  background: linear-gradient(#17191d, #0c0e12 36px, #08080a);
+  box-shadow: inset 0 1px #f7d19324, inset 0 -1px #5d4930, 0 -10px 36px #0007;
+}
+[data-key-style="concert"] .piano-scroller {
+  border-color: #987647;
+  background: linear-gradient(#141317, #060608 55%, #211d1b);
+  box-shadow: inset 0 -4px 3px #000b;
+}
+[data-key-style="concert"] .piano-track {
+  --rail: clamp(6px, var(--key-h) * .05, 13px);
+  --lip: clamp(6px, var(--key-h) * .078, 18px);
+  --round: clamp(1.5px, var(--white-key-w) * .095, 5px);
+  --bevel: clamp(1px, var(--white-key-w) * .083, 5px);
+  --nose: clamp(7px, var(--black-h) * .145, 23px);
+  background: #131114;
+}
+/* Polished fallboard edge, garnet felt and the shadow below it. */
+[data-key-style="concert"] .piano-track::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--rail);
+  z-index: 5;
+  pointer-events: none;
+  background:
+    linear-gradient(105deg, transparent 5%, #fdf1d91c 24%, transparent 42% 76%, #fff1d914 88%, transparent),
+    linear-gradient(#45434a, #161518 21%, #08070a 49%, #30292a 56%, #1b090c 60%, #70121e 67%, #aa293b 82%, #580b1b);
+  box-shadow: 0 1px #240810, 0 3px 4px #170c0b66;
+}
+
+[data-key-style="concert"] .piano-key {
+  --ink: 222, 145, 40;
+  --glint: 255, 231, 157;
+  --travel: 1.2px;
+  --light: .52;
+  --response: 110ms ease-out;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  border-radius: 0;
+  transition: none;
+}
+[data-key-style="concert"] .piano-key[data-src="demo"] {
+  --ink: 85, 171, 208;
+  --glint: 203, 245, 255;
+}
+[data-key-style="concert"] .piano-key[data-src="mix"] {
+  --ink: 166, 130, 201;
+  --glint: 255, 229, 176;
+}
+[data-key-style="concert"] .piano-key[data-vel-tier="pp"] {
+  --travel: .9px;
+  --light: .36;
+}
+[data-key-style="concert"] .piano-key[data-vel-tier="ff"] {
+  --travel: 1.5px;
+  --light: .72;
+}
+[data-key-style="concert"] .piano-key[data-active="1"] {
+  --response: 30ms ease-out;
+}
+[data-key-style="concert"] .piano-key::before,
+[data-key-style="concert"] .piano-key::after,
+[data-key-style="concert"] .piano-key--black .piano-key__cap::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 0 0 var(--round) var(--round);
+  pointer-events: none;
+  transition: transform var(--response), opacity var(--response);
+}
+
+/* Ivory keytop over a rounded vertical apron. Keep the seam in the paint. */
+[data-key-style="concert"] .piano-key--white::before {
+  right: 1px;
+  bottom: 1px;
+  background:
+    linear-gradient(90deg, #42372966, transparent 10% 89%, #42372980),
+    linear-gradient(#685e50, #ada18c 24%, #d1c7b5 78%, #978c7a 94%, #544a40) bottom / 100% var(--lip) no-repeat;
+}
+[data-key-style="concert"] .piano-key--white::after {
+  right: 1px;
+  bottom: var(--lip);
+  background:
+    linear-gradient(90deg, #83735c55, #fffdf7ab 4%, transparent 12% 87%, #7b6f5c25 97%, #65584366),
+    linear-gradient(#7b7164, #d2c9ba 9%, #eee7d9 29%, #f8f4e9 66%, #fffdf5 91%, #f6efdf 98%, #ded6c7);
+  box-shadow: inset 0 -1px #fffdf4, 0 1px 1px #43382880;
+}
+/* The faces of the neighbouring keys become visible down the sides of a pressed key. */
+[data-key-style="concert"] .piano-key--white {
+  --left-wall: #34221199;
+  --right-wall: #34221173;
+}
+[data-key-style="concert"] .piano-key--white[data-active="1"] + .piano-key--white {
+  --left-wall: transparent;
+}
+[data-key-style="concert"] .piano-key--white:has(+ .piano-key--white[data-active="1"]) {
+  --right-wall: transparent;
+}
+
+/* Ebony prism. The cast shadow stays on the ivory as the key descends. */
+[data-key-style="concert"] .piano-key--black {
+  overflow: visible;
+}
+[data-key-style="concert"] .piano-key--black::before {
+  background: linear-gradient(90deg, #0b0a0b, #646266 5%, #383639 15%, #08090c 75%, #19191c 91%, #040406);
+  box-shadow: 1px 3px 2px #1d140fab,
+    var(--bevel) calc(var(--nose) * .38) calc(var(--bevel) * 2.6) #25191072;
+  transform-origin: top;
+}
+[data-key-style="concert"] .piano-key--black[data-active="1"]::before {
+  transform: scale(.96, .97);
+  opacity: .84;
+}
+[data-key-style="concert"] .piano-key--black::after {
+  bottom: var(--nose);
+  clip-path: polygon(3% 0, 97% 0, calc(100% - var(--bevel)) 100%, var(--bevel) 100%);
+  background:
+    linear-gradient(100deg, transparent 12%, #fff8e90b 32%, transparent 51%),
+    linear-gradient(#08090a, #2e3035 19%, #17191e 55%, #1c1d22 80%, #353539 97%, #666469);
+  box-shadow: inset 0 -1px #c6bcae72;
+}
+[data-key-style="concert"] .piano-key--black .piano-key__cap::before {
+  z-index: -2;
+  top: calc(100% - var(--nose));
+  clip-path: polygon(var(--bevel) 0, calc(100% - var(--bevel)) 0, 100% 100%, 0 100%);
+  background: linear-gradient(#8b8680, #393739 8%, #15151a 26%, #090a0e 86%, #020205);
+  transform-origin: bottom;
+}
+[data-key-style="concert"] .piano-key--black[data-active="1"]::after {
+  transform: translateY(calc(var(--travel) + var(--nose) * .28));
+}
+[data-key-style="concert"] .piano-key--black[data-active="1"] .piano-key__cap::before {
+  transform: scaleY(.72);
+}
+
+/* Hint text stays on top of the local velocity reflection. */
+[data-key-style="concert"] .piano-key .piano-key__cap {
+  z-index: 2;
+  color: #674416;
+  font-size: clamp(8px, var(--white-key-w) * .29, 13px);
+  padding-bottom: calc(var(--lip) + clamp(3px, var(--key-h) * .043, 11px));
+  transition: transform var(--response);
+}
+[data-key-style="concert"] .piano-key--black .piano-key__cap {
+  color: #ffedc2;
+  padding-bottom: calc(var(--nose) + 3px);
+}
+[data-key-style="concert"] .piano-key .piano-key__cap[data-note]::before {
+  font-size: clamp(8px, var(--white-key-w) * .28, 13px);
+  color: #524a41;
+  opacity: .9;
+  white-space: nowrap;
+}
+[data-key-style="concert"] .piano-key--middle-c .piano-key__cap[data-note]::before {
+  color: #794710;
+  font-weight: 800;
+  opacity: 1;
+  box-shadow: 0 2px #b08040;
+}
+[data-key-style="concert"] .piano-key .piano-key__cap::after {
+  z-index: -1;
+  inset: 0 1px 0 0;
+  height: auto;
+  border-radius: 0 0 var(--round) var(--round);
+  transform: none;
+  mix-blend-mode: normal;
+  background:
+    linear-gradient(90deg, var(--left-wall, transparent) 3%, transparent 18% 86%, var(--right-wall, transparent) 98%),
+    radial-gradient(ellipse 95% 19% at 50% calc(8% + var(--hit-y, .5) * 82%), rgba(var(--glint), .95), transparent),
+    linear-gradient(transparent, rgba(var(--ink), var(--light)) 80%, rgba(var(--ink), .95));
+  transition: opacity var(--response);
+}
+[data-key-style="concert"] .piano-key--black .piano-key__cap::after {
+  inset: 0;
+  box-shadow: inset 0 -2px rgb(var(--glint));
+}
+[data-key-style="concert"] .piano-key[data-active="1"] .piano-key__cap::after {
+  opacity: calc(.68 + var(--hit-vel, .6) * .32);
+}
+[data-key-style="concert"] .piano-key--white[data-active="1"]::after,
+[data-key-style="concert"] .piano-key[data-active="1"] .piano-key__cap {
+  transform: translateY(var(--travel));
+}
+
+/* Brass pedals. The illuminated strip follows the controller's continuous depth. */
+[data-key-style="concert"] .dual-pedal-bay {
+  background: linear-gradient(110deg, #272425, #0b0a0d 62%);
+  box-shadow: inset 0 4px 9px #000b;
+}
+[data-key-style="concert"] :is(.dual-ped-btn, .sustain-pedal-btn) {
+  --stroke: calc(1.5px * var(--pedal-depth, 0));
+  position: relative;
+  isolation: isolate;
+  border-color: #746049;
+  border-radius: 8px 8px 14px 14px;
+  color: #382309;
+  background: #171519;
+  box-shadow: inset 0 2px 5px #000, 0 1px #ffffff21;
+  transform: none;
+  transition: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+[data-key-style="concert"] :is(.dual-ped-btn, .sustain-pedal-btn)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 2px 3px 5px;
+  border-radius: 5px 5px 11px 11px;
+  background:
+    linear-gradient(#3e210b63, transparent 22% 70%, #fff0aa60 92%, #5c320e66),
+    linear-gradient(106deg, #885521, #d9ab5e 14%, #ffebae 31%, #c39248 60%, #e7bf76 82%, #976122);
+  box-shadow: inset 0 1px 1px #ffeec6, inset 1px 0 #fff3c398, 0 2px #765023, 0 3px 1px #36200b;
+  transform: translateY(var(--stroke));
+  pointer-events: none;
+}
+[data-key-style="concert"] :is(.dual-ped-btn, .sustain-pedal-btn)::after {
+  content: "";
+  position: absolute;
+  inset: 19% 9px 23% auto;
+  width: 3px;
+  border-radius: 2px;
+  background:
+    linear-gradient(#fff4be, #ffe186) bottom / 100% calc(100% * var(--pedal-depth, 0)) no-repeat,
+    linear-gradient(#67451f 48%, #e7cb90 48% 52%, #67451f 52%);
+  box-shadow: 0 0 0 1px #3621068c;
+  pointer-events: none;
+}
+[data-key-style="concert"] :is(.dual-ped-btn, .sustain-pedal-btn) > span {
+  transform: translateY(var(--stroke));
+  pointer-events: none;
+}
+[data-key-style="concert"] :is(.ped-led, .sustain-dot) {
+  background: #68451b;
+  box-shadow: inset 0 1px 2px #351905, 0 1px #fff1c4;
+}
+[data-key-style="concert"] :is(.dual-ped-btn, .sustain-pedal-btn).is-down {
+  border-color: #ffdb91;
+}
+[data-key-style="concert"] .is-down :is(.ped-led, .sustain-dot) {
+  background: #fff6cc;
+  box-shadow: 0 0 0 1px #996529, 0 0 7px #fff9c5;
+}
+[data-key-style="concert"] :is(.dual-ped-lock, .sustain-lock-btn) {
+  background: linear-gradient(#332f2b, #141213);
+  color: #dfbf88;
+  border-color: #66513a;
+}
+[data-key-style="concert"] :is(.dual-ped-lock, .sustain-lock-btn).is-active {
+  background: linear-gradient(#ffedb7, #c38c3e);
+  color: #291c11;
+  border-color: #ffe2a2;
+  box-shadow: 0 0 8px #d99c414d;
+}
+
+/* A miniature keyboard behind a brass window with recessed grips. */
+[data-key-style="concert"] .piano-minimap-row {
+  background: #0c0b0e;
+  border-color: #403732;
+}
+[data-key-style="concert"] .piano-minimap {
+  border-color: #756149;
+  background: linear-gradient(#655d54, #b5aa96 80%, #7a7163);
+}
+[data-key-style="concert"] .minimap-keys {
+  background: linear-gradient(90deg, #30292396 1px, transparent 1px) 0 0 / calc(100% / 52) 100%;
+}
+[data-key-style="concert"] .minimap-black {
+  background: linear-gradient(#080709, #252327 83%, #080709);
+  border-radius: 0 0 2px 2px;
+  box-shadow: 0 2px 2px #0006;
+}
+[data-key-style="concert"] .minimap-c4 { background: #eab15e; }
+[data-key-style="concert"] .minimap-viewport {
+  background: linear-gradient(90deg, #ebc484 3px, transparent 3px calc(100% - 3px), #ebc484);
+  border-color: #ffe2a7;
+  box-shadow: 0 0 0 1500px #0c0b0ea8, inset 0 0 5px #ffd88966;
+}

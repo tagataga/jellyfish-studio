@@ -6,7 +6,7 @@ const PROFILES = new Set(["steinway_grand", "grand_warm", "upright_intimate", "b
 const SPACES = new Set(["dry", "salon", "hall"]);
 const LANGS = new Set(["zh", "ja", "en"]);
 const BOOL_KEYS = ["keyHints", "glissando", "leverVelocity", "splitKey", "gestureLock", "velocityHints"];
-const KNOWN_KEYS = ["profile", "volume", "zoom", "mode", "tuning", "space", "lang", ...BOOL_KEYS];
+const KNOWN_KEYS = ["profile", "volume", "zoom", "mode", "keyStyle", "tuning", "space", "lang", ...BOOL_KEYS];
 
 function defaults(defaultZoom) {
   return {
@@ -14,6 +14,7 @@ function defaults(defaultZoom) {
     volume: 0.82,
     zoom: defaultZoom,
     mode: "zoom",
+    keyStyle: "classic",
     keyHints: false,
     glissando: true,
     leverVelocity: true,
@@ -32,6 +33,7 @@ function validate(key, value) {
   }
   if (key === "tuning") return (value === 440 || value === 442) ? value : undefined;
   if (key === "mode") return MODES.has(value) ? value : undefined;
+  if (key === "keyStyle") return value === "concert" ? "concert" : "classic";
   if (key === "profile") return PROFILES.has(value) ? value : undefined;
   if (key === "space") return SPACES.has(value) ? value : undefined;
   if (key === "lang") return LANGS.has(value) ? value : undefined;

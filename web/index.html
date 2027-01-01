@@ -15,6 +15,7 @@
   <title>Jellyfish Studio · 88 键施坦威演奏台</title>
   <meta name="description" content="88 键施坦威钢琴演奏台，支持 MIDI、PDF 乐谱与离线演奏。" />
   <link rel="stylesheet" href="css/studio.css" />
+  <link rel="stylesheet" href="css/keyboard-concert.css" />
 </head>
 <body class="view-is-stage">
   <dialog class="studio-dialog" id="audio-entry" aria-labelledby="audio-enter" aria-describedby="audio-entry-hint">
@@ -91,6 +92,14 @@
           </button>
         </div>
 
+        <button type="button" id="dock-key-style" aria-pressed="false" data-i18n-aria="concertKeys" data-i18n-title="concertKeys">
+          <svg viewBox="0 0 20 16" width="20" height="16" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 2h14l2 9v3H1v-3zM1 11h18M7 11v3m6-3v3M7.5 6 7 11m5.5-5 .5 5"/>
+            <path d="M7 2h2v5H6.5zm4 0h2l.5 5H11z" fill="currentColor"/>
+          </svg>
+          <span>3D</span>
+        </button>
+
         <div class="dock-zoom-group" title="键盘缩放" data-i18n-title="dockZoomGroup">
           <button type="button" class="btn btn-subtle btn-xs" id="dock-zoom-minus" aria-label="缩小键盘" data-i18n-aria="dockZoomOut">−</button>
           <input type="range" id="dock-zoom-slider" min="0" max="100" step="1" value="68" aria-label="键盘缩放" data-i18n-aria="dockZoomLabel" />
@@ -139,6 +148,10 @@
           <option value="zh">简体中文</option>
           <option value="ja">日本語</option>
           <option value="en">English</option>
+        </select></label>
+      <label class="settings-lang" data-i18n-label="keyStyleLabel">键盘外观 <select class="field-input field-input--xs" data-pref="keyStyle">
+          <option value="classic" data-i18n="classicKeys">经典平面</option>
+          <option value="concert" data-i18n="concertKeys">音乐厅 · 立体琴键</option>
         </select></label>
       <fieldset class="settings-preferences">
         <legend data-i18n="touchLegend">手感</legend>

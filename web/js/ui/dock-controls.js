@@ -25,6 +25,7 @@ export function setupDockControls({ keyboardView, midi, controller, prefs, i18n 
   const octavePlus = document.getElementById("dock-oct-plus");
   const octaveReadout = document.getElementById("dock-oct-readout");
   const keyHintsToggle = document.getElementById("dock-keyhints-toggle");
+  const keyStyleToggle = document.getElementById("dock-key-style");
   const stopDemoBtn = document.getElementById("dock-stop-demo");
   dock.addEventListener("click", (event) => event.target.closest("button")?.blur());
   dock.addEventListener("change", (event) => event.target.closest("input,select")?.blur());
@@ -113,10 +114,17 @@ export function setupDockControls({ keyboardView, midi, controller, prefs, i18n 
   updateOctaveLabel();
 
   keyHintsToggle.addEventListener("change", () => prefs.set({ keyHints: keyHintsToggle.checked }));
+  keyStyleToggle.addEventListener("click", () => {
+    prefs.set({ keyStyle: prefs.get().keyStyle === "concert" ? "classic" : "concert" });
+  });
   volumeSlider.addEventListener("input", () => prefs.set({ volume: Number(volumeSlider.value) }));
 
   let last;
   const applyPrefs = (state) => {
+    if (state.keyStyle !== last?.keyStyle) {
+      document.body.dataset.keyStyle = state.keyStyle;
+      keyStyleToggle.setAttribute("aria-pressed", String(state.keyStyle === "concert"));
+    }
     if (state.profile !== last?.profile) {
       profileSelect.value = state.profile;
       controller.setProfile(state.profile);
