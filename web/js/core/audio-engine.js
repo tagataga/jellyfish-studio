@@ -15,6 +15,8 @@ const MIN_FADE = 0.015;
 const OPEN_DAMPER_CUTOFF = 18500;
 const SAMPLE_WINDOW = 0.3;
 const RUMBLE_Q = -3;
+const READY_VOICES = 20; // Ten simultaneous touches, each straddling two keys.
+const READY_FALLBACKS = 4; // A chord outside the progressively decoded sample range.
 const rumbleCutoff = (midi, tuningA4) => midiToFreq(midi, tuningA4) * 0.5;
 const samplePan = midi => ((midi - 21) / 87 - 0.5) * 0.42;
 
@@ -474,6 +476,9 @@ export class PianoAudioEngine extends EventTarget {
     this.space = "salon"; // dry | salon | hall
 
     this.activeVoices = new Set();
+    this.readyVoices = null;
+    this.readyFallbacks = [];
+    this.prepareTimer = null;
     this.voiceLimit = isMobileDevice() ? 48 : 96;
 
     // 本地热插拔真实钢琴三层力度采样池（pp 极弱 / mf 88键全覆盖 / ff 极强）
@@ -611,6 +616,7 @@ export class PianoAudioEngine extends EventTarget {
     if (PROFILES[profile]) {
       this.profile = profile;
       this._applyProfileGains();
+      this._queueVoicePrep();
     }
   }
 
@@ -663,6 +669,8 @@ export class PianoAudioEngine extends EventTarget {
 
   suspendForBackground() {
     this.backgrounded = true;
+    clearTimeout(this.prepareTimer);
+    this.prepareTimer = null;
     this.cancelClockWatch();
     this.cancelPendingSuspend();
     if (!this.ctx || this.ctx.state === "closed" || "startRendering" in this.ctx) return;
@@ -686,6 +694,7 @@ export class PianoAudioEngine extends EventTarget {
     this.backgrounded = false;
     this.cancelPendingSuspend();
     if (this.ctx && this.ctx.state !== "closed") this.ensureRunning();
+    this._queueVoicePrep();
   }
 
   ensureRunning() {
@@ -742,6 +751,8 @@ export class PianoAudioEngine extends EventTarget {
     silent.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
     silent.connect(ctx.destination);
     silent.start();
+    if (!("startRendering" in ctx)) this.readyVoices ??= [];
+    this._queueVoicePrep();
   }
 
   _emitStatus() {
@@ -897,27 +908,60 @@ export class PianoAudioEngine extends EventTarget {
     this._triggerSynthVoice(midi, vel, startAt, cfg, source);
   }
 
-  _triggerSynthVoice(midi, vel, now, cfg, source) {
+  _createSynthGraph(withThird, withHammer) {
     const ctx = this.ctx;
+    const voiceGain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.Q.value = 0.7;
+    const routing = this._connectVoice(filter, voiceGain);
+    const partial = (type) => {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      const gain = ctx.createGain();
+      osc.connect(gain).connect(filter);
+      return { osc, gain: gain.gain };
+    };
+    const main = partial("triangle");
+    const detuned = partial("sine");
+    const second = partial("sine");
+    const third = withThird ? partial("sine") : null;
+    main.gain.value = 0.68;
+    detuned.gain.value = 0.42;
+    let hammer = null;
+    if (withHammer) {
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.Q.value = 1.4;
+      const ng = ctx.createGain();
+      noise.connect(bp).connect(ng).connect(routing.damperTone);
+      hammer = { noise, bp, ng };
+    }
+    return { voiceGain, filter, routing, main, detuned, second, third, hammer };
+  }
+
+  _triggerSynthVoice(midi, vel, now, cfg, source) {
     const freq = midiToFreq(midi, this.tuningA4);
     // 音高越高衰减越快，模拟物理琴弦特性
     const pitchNorm = (midi - 21) / 87;
     const decayTime = (4.1 - pitchNorm * 3.1) * cfg.decayScale;
 
-    const voiceGain = ctx.createGain();
+    const reserve = source === null && this.profile === "steinway_grand" ? this.readyFallbacks : null;
+    const withThird = freq * 3 < 9500;
+    const graph = reserve?.shift() ?? this._createSynthGraph(withThird, this.noiseBuffer && cfg.hammerGain > 0);
+    if (reserve) this._queueVoicePrep();
+    const { voiceGain, filter, routing, main, detuned, second, third, hammer } = graph;
+    if (routing.output.pan) routing.output.pan.value = (pitchNorm - 0.5) * 0.55;
     const peakGain = (0.28 - pitchNorm * 0.06) * Math.pow(vel, 1.35);
 
     // 柔和低通滤波器：起音瞬间明亮，随后迅速收敛高频
-    const filter = ctx.createBiquadFilter();
-    filter.type = "lowpass";
     const maxCutoff = Math.min(11000, freq * (3.2 + vel * 6.0) * cfg.brightness);
     const sustainCutoff = Math.min(4800, freq * (1.7 + vel * 1.6) * cfg.brightness);
     filter.frequency.setValueAtTime(maxCutoff, now);
     filter.frequency.exponentialRampToValueAtTime(Math.max(220, sustainCutoff), now + 0.16);
     filter.frequency.exponentialRampToValueAtTime(Math.max(160, freq * 1.35), now + decayTime);
-    filter.Q.value = 0.7;
-
-    const output = this._connectVoice(filter, voiceGain, (pitchNorm - 0.5) * 0.55);
 
     // 包络：极快柔和起音 + 自然对数衰减
     voiceGain.gain.setValueAtTime(0.0001, now);
@@ -927,72 +971,52 @@ export class PianoAudioEngine extends EventTarget {
 
     const nodes = [];
     // 1. 主弦基频（三角波更温润）
-    const osc1 = ctx.createOscillator();
-    osc1.type = "triangle";
+    const osc1 = main.osc;
     osc1.frequency.setValueAtTime(freq, now);
     osc1.detune.setValueAtTime(-cfg.detuneCents * 0.5, now);
-    const g1 = ctx.createGain();
-    g1.gain.value = 0.68;
-    osc1.connect(g1).connect(filter);
     osc1.start(now);
     nodes.push(osc1);
 
     // 2. 双弦微失谐（模拟同音琴弦自然丰满拍音）
-    const osc2 = ctx.createOscillator();
-    osc2.type = "sine";
+    const osc2 = detuned.osc;
     osc2.frequency.setValueAtTime(freq, now);
     osc2.detune.setValueAtTime(cfg.detuneCents, now);
-    const g2 = ctx.createGain();
-    g2.gain.value = 0.42;
-    osc2.connect(g2).connect(filter);
     osc2.start(now);
     nodes.push(osc2);
 
     // 3. 二倍频泛音（中低音琴体厚度与清晰度）
-    const osc3 = ctx.createOscillator();
-    osc3.type = "sine";
+    const osc3 = second.osc;
     osc3.frequency.setValueAtTime(freq * 2, now);
     osc3.detune.setValueAtTime(1.1, now);
-    const g3 = ctx.createGain();
-    g3.gain.value = 0.24 * (1 - pitchNorm * 0.45);
-    osc3.connect(g3).connect(filter);
+    second.gain.value = 0.24 * (1 - pitchNorm * 0.45);
     osc3.start(now);
     nodes.push(osc3);
 
     // 4. 三倍频轻微金属光泽（仅在中等力度以上显现）
-    if (freq * 3 < 9500) {
-      const osc4 = ctx.createOscillator();
-      osc4.type = "sine";
+    if (withThird) {
+      const osc4 = third.osc;
       osc4.frequency.setValueAtTime(freq * 3, now);
-      const g4 = ctx.createGain();
-      g4.gain.setValueAtTime(0.09 * vel, now);
-      g4.gain.exponentialRampToValueAtTime(0.0005, now + 0.35);
-      osc4.connect(g4).connect(filter);
+      third.gain.setValueAtTime(0.09 * vel, now);
+      third.gain.exponentialRampToValueAtTime(0.0005, now + 0.35);
       osc4.start(now);
       nodes.push(osc4);
     }
 
     // 5. 琴槌击弦瞬态噪声
-    if (this.noiseBuffer && cfg.hammerGain > 0) {
-      const noise = ctx.createBufferSource();
-      noise.buffer = this.noiseBuffer;
-      const bp = ctx.createBiquadFilter();
-      bp.type = "bandpass";
+    if (hammer) {
+      const { noise, bp, ng } = hammer;
       bp.frequency.value = Math.min(4200, Math.max(450, freq * 2.4));
-      bp.Q.value = 1.4;
-      const ng = ctx.createGain();
       ng.gain.value = cfg.hammerGain * Math.pow(vel, 1.5);
-      noise.connect(bp).connect(ng).connect(output.damperTone);
       noise.start(now);
       nodes.push(noise);
     }
 
     const stopAt = now + decayTime + 0.15;
     for (const node of nodes) node.stop(stopAt);
-    this._trackVoice(midi, now, stopAt, peakGain, decayTime, nodes, output, source);
+    this._trackVoice(midi, now, stopAt, peakGain, decayTime, nodes, routing, source);
   }
 
-  _connectVoice(tone, voiceGain, pan) {
+  _connectVoice(tone, voiceGain) {
     const ctx = this.ctx;
     const damperTone = ctx.createBiquadFilter();
     damperTone.type = "lowpass";
@@ -1004,7 +1028,6 @@ export class PianoAudioEngine extends EventTarget {
     let output = damperGain;
     if (ctx.createStereoPanner) {
       const panner = ctx.createStereoPanner();
-      panner.pan.value = pan;
       damperGain.connect(panner);
       output = panner;
     }
@@ -1013,19 +1036,75 @@ export class PianoAudioEngine extends EventTarget {
     return { damperTone, damperGain, output };
   }
 
-  _triggerSampleVoice(midi, vel, now, mix, isMultiLayer, source) {
-    const ctx = this.ctx;
+  // Prepare only unused, single-shot graphs. A played filter retains signal
+  // history and a BufferSource cannot be restarted, so neither is recycled.
+  _queueVoicePrep() {
+    if (!this.readyVoices || this.prepareTimer !== null ||
+        (this.readyVoices.length >= READY_VOICES && this.readyFallbacks.length >= READY_FALLBACKS) ||
+        this.backgrounded || this.profile !== "steinway_grand") return;
+    this.prepareTimer = setTimeout(() => {
+      this.prepareTimer = null;
+      if (this.profile !== "steinway_grand" || this.ctx.state === "closed") return;
+      // Yield between short batches so replenishment cannot occupy a whole frame.
+      const deadline = performance.now() + 1;
+      do {
+        if (this.readyFallbacks.length < READY_FALLBACKS) {
+          this.readyFallbacks.push(this._createSynthGraph(true, !!this.noiseBuffer));
+        } else if (this.readyVoices.length < READY_VOICES) {
+          this.readyVoices.push(this._createSampleGraph(2));
+        } else break;
+      } while (performance.now() < deadline);
+      this._queueVoicePrep();
+    }, 0);
+  }
 
-    // 单层采样用较低的滤波截止频率模拟力度变化
+  _createSampleGraph(layerCount) {
+    const ctx = this.ctx;
     const toneFilter = ctx.createBiquadFilter();
     toneFilter.type = "lowpass";
+    toneFilter.Q.value = 0.5;
+    const voiceGain = ctx.createGain();
+    const routing = this._connectVoice(toneFilter, voiceGain);
+    const rumbleFilter = ctx.createBiquadFilter();
+    rumbleFilter.type = "highpass";
+    rumbleFilter.Q.value = RUMBLE_Q;
+    const string = this.profile === "steinway_grand" ? ctx.createBiquadFilter() : null;
+    if (string) {
+      string.type = "peaking";
+      rumbleFilter.connect(string).connect(toneFilter);
+    } else {
+      rumbleFilter.connect(toneFilter);
+    }
+    const layers = [];
+    for (let i = 0; i < layerCount; i++) {
+      const src = ctx.createBufferSource();
+      const layerGain = ctx.createGain();
+      src.connect(layerGain).connect(rumbleFilter);
+      layers.push({ src, rate: src.playbackRate, gain: layerGain.gain });
+    }
+    // Resolve the AudioParam handles while preparing the graph. Values still
+    // depend on the actual key, tuning, velocity and decoded layers at noteOn.
+    return {
+      routing, layers, pan: routing.output.pan,
+      tone: toneFilter.frequency, envelope: voiceGain.gain, rumble: rumbleFilter.frequency,
+      resonance: string && { frequency: string.frequency, gain: string.gain, q: string.Q },
+    };
+  }
+
+  _triggerSampleVoice(midi, vel, now, mix, isMultiLayer, source) {
+    // Scheduled playback and offline renders never consume the live reserve.
+    const reserve = source === null && this.profile === "steinway_grand" ? this.readyVoices : null;
+    // Consume in connection order to preserve the summation order of simultaneous hits.
+    const graph = reserve?.shift() ?? this._createSampleGraph(mix.length);
+    if (reserve) this._queueVoicePrep();
+    const { routing, layers, pan, tone, envelope, rumble, resonance } = graph;
+    if (pan) pan.value = samplePan(midi);
+
+    // 单层采样用较低的滤波截止频率模拟力度变化
     const cutoff = isMultiLayer
       ? 3600 + Math.pow(vel, 1.05) * 14500
       : 1400 + Math.pow(vel, 1.3) * 14500;
-    toneFilter.frequency.setValueAtTime(Math.min(18500, cutoff), now);
-    toneFilter.Q.value = 0.5;
-
-    const voiceGain = ctx.createGain();
+    tone.setValueAtTime(Math.min(18500, cutoff), now);
     const dynEnv = Math.pow(vel, isMultiLayer ? 1.12 : 1.32);
     const levels = this.keyLevels.get(midi);
     // 此次触键独有的混音权重，能量估算与实际播放必须使用同一极性。
@@ -1035,48 +1114,38 @@ export class PianoAudioEngine extends EventTarget {
     const powerFactor = mixPowerFactor(mix, this.sampleSettings);
     const balance = levels ? sampleBalance(levels, mix, vel, powerFactor) : 1;
     const peakGain = sampleRegisterGain(midi, vel) * dynEnv * balance / Math.sqrt(powerFactor);
-    voiceGain.gain.setValueAtTime(0.0005, now);
-    voiceGain.gain.linearRampToValueAtTime(peakGain, now + 0.004 - vel * 0.002);
+    envelope.setValueAtTime(0.0005, now);
+    envelope.linearRampToValueAtTime(peakGain, now + 0.004 - vel * 0.002);
     if (this.voicing && this.profile === "steinway_grand") {
-      shapeVoice(voiceGain.gain, peakGain, now, voicingGains(this.voicing, midi, vel));
+      shapeVoice(envelope, peakGain, now, voicingGains(this.voicing, midi, vel));
     }
-
-    const output = this._connectVoice(toneFilter, voiceGain, samplePan(midi));
 
     const nodes = [];
     let duration = 0;
     // 滤除基频以下的采样底噪，避免低通制音后底噪主导尾音。
-    const rumbleFilter = ctx.createBiquadFilter();
-    rumbleFilter.type = "highpass";
-    rumbleFilter.frequency.value = rumbleCutoff(midi, this.tuningA4);
-    rumbleFilter.Q.value = RUMBLE_Q;
-    if (this.profile === "steinway_grand") {
+    rumble.value = rumbleCutoff(midi, this.tuningA4);
+    if (resonance) {
       const mode = stringMode(midi, this.tuningA4, vel);
       // peaking 的传递函数等价于直达声 + gain × bandpass(Q)。
       // 补偿峰值滤波器的带宽系数，省去并联混音及额外的 GainNode。
-      const string = ctx.createBiquadFilter();
-      string.type = "peaking";
-      string.frequency.value = mode.frequency;
-      string.gain.value = 20 * Math.log10(1 + mode.gain);
-      string.Q.value = mode.q / Math.sqrt(1 + mode.gain);
-      rumbleFilter.connect(string).connect(toneFilter);
-    } else {
-      rumbleFilter.connect(toneFilter);
+      resonance.frequency.value = mode.frequency;
+      resonance.gain.value = 20 * Math.log10(1 + mode.gain);
+      resonance.q.value = mode.q / Math.sqrt(1 + mode.gain);
     }
-    for (const part of mix) {
-      const src = ctx.createBufferSource();
+    // A spare input stays silent (no buffer or start) until the whole graph
+    // is disconnected. Only started sources count towards voice completion.
+    for (let i = 0; i < mix.length; i++) {
+      const part = mix[i];
+      const { src, rate, gain } = layers[i];
       src.buffer = part.buffer;
-      src.playbackRate.value = part.playbackRate;
-      const layerGain = ctx.createGain();
-      layerGain.gain.value = part.weight * part.calibration * part.sampleGain;
-      src.connect(layerGain);
-      layerGain.connect(rumbleFilter);
+      rate.value = part.playbackRate;
+      gain.value = part.weight * part.calibration * part.sampleGain;
       const { offset } = this.sampleSettings.get(part.buffer);
       src.start(now, offset);
       nodes.push(src);
       duration = Math.max(duration, (part.buffer.duration - offset) / part.playbackRate);
     }
-    this._trackVoice(midi, now, now + duration, peakGain, Math.min(duration, 3), nodes, output, source);
+    this._trackVoice(midi, now, now + duration, peakGain, Math.min(duration, 3), nodes, routing, source);
   }
 
   _trackVoice(midi, startAt, endAt, peakGain, decayTime, nodes, output, source = null) {

@@ -226,3 +226,109 @@ test("voice stealing uses estimated energy when all voices are held", () => {
   const quieter = { midi: 61, startAt: 1, keyUpAt: Infinity, energy: 0.1 };
   assert.equal(selectVoiceToSteal([louder, quieter], 65, 2), quieter);
 });
+
+function liveSamples(t) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const starts = [];
+  const node = () => ({ connect(next) { return next; }, disconnect() {} });
+  const param = () => ({ setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} });
+  const ctx = {
+    currentTime: 1, sampleRate: 48000, state: "running",
+    createBuffer: () => ({ duration: 0 }),
+    createBufferSource: () => ({
+      ...node(), playbackRate: {},
+      stop() {},
+      start(at, offset) {
+        assert(!starts.some(hit => hit.node === this), "sources must be single-use");
+        starts.push({ node: this, at, offset });
+      },
+    }),
+    createOscillator: () => ({ ...node(), frequency: param(), detune: param(),
+      start(at) { starts.push({ node: this, at }); }, stop() {} }),
+    createGain: () => ({ ...node(), gain: param() }),
+    createBiquadFilter: () => ({ ...node(), frequency: param(), Q: {}, gain: {} }),
+    createStereoPanner: () => ({ ...node(), pan: {} }),
+    async suspend() { this.state = "suspended"; },
+  };
+  const engine = new PianoAudioEngine({ context: ctx });
+  t.mock.method(engine, "ensureRunning", () => ctx);
+  engine.noiseBuffer = { duration: .06 };
+  engine.samplesLoaded = true;
+  for (const layer of ["mf", "ff"]) {
+    for (let midi = 40; midi <= 80; midi++) {
+      const buffer = { duration: 2 };
+      engine.sampleSettings.set(buffer, { offset: .01, correlations: new WeakMap() });
+      engine.sampleLayerBanks[layer].push({ midi, buffer, sampleGain: 1 });
+    }
+  }
+  engine.enterPerformance();
+  t.mock.timers.tick(50);
+  return { engine, starts, ctx };
+}
+
+test("prepared graphs are silent, handle single and blended notes, and fall back synchronously", t => {
+  const { engine, starts, ctx } = liveSamples(t);
+  assert.equal(starts.length, 1); // Only the existing unlock pulse.
+  assert.equal(engine.activeVoices.size, 0);
+  const create = t.mock.method(ctx, "createBufferSource");
+  engine.setTuning(442);
+  for (let i = 0; i < 20; i++) engine.noteOn(40 + i, i % 2 ? .8 : .62);
+  assert.equal(create.mock.callCount(), 0);
+  assert.equal(starts.length, 31);
+  for (const { node, at, offset } of starts.slice(1)) {
+    assert.equal(at, 1);
+    assert.equal(offset, .01);
+    assert.equal(node.playbackRate.value, 442 / 440);
+  }
+  engine.noteOn(60, .8);
+  assert.equal(starts.length, 33);
+  assert.equal(create.mock.callCount(), 2);
+  t.mock.timers.tick(50);
+  const filled = create.mock.callCount();
+  assert.equal(filled, 42);
+  engine.noteOn(61, .62);
+  assert.equal(create.mock.callCount(), filled);
+  assert.equal(starts.length, 34);
+  for (const { node } of starts.slice(1)) node.onended();
+  assert.equal(engine.activeVoices.size, 0);
+});
+
+test("playback and custom samples bypass the reserve, and background pauses replenishment", t => {
+  const { engine, starts, ctx } = liveSamples(t);
+  const create = t.mock.method(ctx, "createBufferSource");
+  engine.noteOn(60, .62, 2, "demo");
+  assert.equal(starts.at(-1).at, 2);
+  engine.setProfile("custom_samples");
+  engine.noteOn(61, .8);
+  assert.equal(create.mock.callCount(), 3);
+  engine.setProfile("steinway_grand");
+  engine.noteOn(62, .8);
+  assert.equal(create.mock.callCount(), 3);
+  for (const { node } of starts.slice(1)) node.onended();
+  engine.suspendForBackground();
+  t.mock.timers.tick(50);
+  assert.equal(create.mock.callCount(), 3);
+  engine.resumeFromBackground();
+  t.mock.timers.tick(50);
+  assert.equal(create.mock.callCount(), 5);
+});
+
+test("unloaded keys use silent fallback graphs with the original partials and hammer", t => {
+  const { engine, starts, ctx } = liveSamples(t);
+  const create = t.mock.method(ctx, "createOscillator");
+  engine.noteOn(93, .75);
+  engine.noteOn(108, .75);
+  assert.equal(create.mock.callCount(), 0);
+  assert.deepEqual(starts.slice(1).map(({ node }) => node.type ?? "hammer"), [
+    "triangle", "sine", "sine", "sine", "hammer",
+    "triangle", "sine", "sine", "hammer",
+  ]);
+  for (const { node, at } of starts.slice(1)) {
+    assert.equal(at, 1);
+    if (!node.type) assert.equal(node.buffer, engine.noiseBuffer);
+    node.onended();
+  }
+  assert.equal(engine.activeVoices.size, 0);
+  t.mock.timers.tick(50);
+  assert.equal(create.mock.callCount(), 8);
+});
